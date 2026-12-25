@@ -1,0 +1,164 @@
+{
+  "meta": {
+    "lastUpdatedIso": "2026-12-25T10:00:00.000Z",
+    "lastUpdatedIst": "25 Dec 2026, 3:30 pm IST",
+    "source": "verified-seed-dec25",
+    "warnings": []
+  },
+  "ipos": [
+    {
+      "id": "oswal-cables",
+      "name": "Oswal Cables Limited",
+      "symbol": "OSWALCABLES",
+      "board": "Mainboard",
+      "status": "Upcoming",
+      "openDate": "2026-12-28",
+      "closeDate": "2026-12-30",
+      "allotmentDate": "2026-12-31",
+      "listingDate": "2027-01-04",
+      "lowerPrice": 100,
+      "upperPrice": 106,
+      "lotSize": 141,
+      "issueSizeCr": 435.0,
+      "subscription": {
+        "qib": 0,
+        "nii": 0,
+        "bNii": 0,
+        "sNii": 0,
+        "retail": 0,
+        "total": 0
+      },
+      "gmp": null,
+      "gmpPct": null,
+      "gmpSource": "unavailable",
+      "gmpHistory": []
+    },
+    {
+      "id": "shriram-food-industry",
+      "name": "Shriram Food Industry Limited",
+      "symbol": "SHRIRAMFOOD",
+      "board": "Mainboard",
+      "status": "Upcoming",
+      "openDate": "2026-12-28",
+      "closeDate": "2026-12-30",
+      "allotmentDate": "2026-12-31",
+      "listingDate": "2027-01-04",
+      "lowerPrice": 52,
+      "upperPrice": 57,
+      "lotSize": 260,
+      "issueSizeCr": 150.43,
+      "subscription": {
+        "qib": 0,
+        "nii": 0,
+        "bNii": 0,
+        "sNii": 0,
+        "retail": 0,
+        "total": 0
+      },
+      "gmp": 0,
+      "gmpPct": 0,
+      "gmpSource": "unofficial-dec25",
+      "gmpHistory": [
+        { "date": "2026-12-22", "gmp": 0 },
+        { "date": "2026-12-23", "gmp": 0 }
+      ]
+    },
+    {
+      "id": "supreet-chemicals",
+      "name": "Supreet Chemicals Limited",
+      "symbol": "SUPREET",
+      "board": "Mainboard",
+      "status": "Closed",
+      "openDate": "2026-12-22",
+      "closeDate": "2026-12-24",
+      "allotmentDate": "2026-12-28",
+      "listingDate": "2026-12-30",
+      "lowerPrice": 134,
+      "upperPrice": 142,
+      "lotSize": 105,
+      "issueSizeCr": 400.0,
+      "subscription": {
+        "qib": 29.01,
+        "nii": 125.59,
+        "bNii": 149.9,
+        "sNii": 76.97,
+        "retail": 20.07,
+        "total": 45.24
+      },
+      "gmp": 4,
+      "gmpPct": 2.82,
+      "gmpSource": "unofficial-dec25",
+      "gmpHistory": [
+        { "date": "2026-12-17", "gmp": 6.5 },
+        { "date": "2026-12-18", "gmp": 7.5 },
+        { "date": "2026-12-19", "gmp": 10 },
+        { "date": "2026-12-21", "gmp": 15 },
+        { "date": "2026-12-22", "gmp": 7 },
+        { "date": "2026-12-23", "gmp": 5 },
+        { "date": "2026-12-24", "gmp": 4 }
+      ]
+    },
+    {
+      "id": "krishna-buildspace",
+      "name": "Krishna Buildspace Limited",
+      "symbol": "KRISHNAB",
+      "board": "Mainboard",
+      "status": "Closed",
+      "openDate": "2026-12-22",
+      "closeDate": "2026-12-24",
+      "allotmentDate": "2026-12-28",
+      "listingDate": "2026-12-30",
+      "lowerPrice": 129,
+      "upperPrice": 136,
+      "lotSize": 110,
+      "issueSizeCr": 134.64,
+      "subscription": {
+        "qib": 1.9,
+        "nii": 10.03,
+        "bNii": 7.95,
+        "sNii": 14.2,
+        "retail": 7.65,
+        "total": 6.52
+      },
+      "gmp": 10,
+      "gmpPct": 7.35,
+      "gmpSource": "unofficial-dec23",
+      "gmpHistory": [
+        { "date": "2026-12-18", "gmp": 7 },
+        { "date": "2026-12-22", "gmp": 0 },
+        { "date": "2026-12-23", "gmp": 10 }
+      ]
+    },
+    {
+      "id": "sagar-defence-engineering",
+      "name": "Sagar Defence Engineering Limited",
+      "symbol": "SDE",
+      "board": "Mainboard",
+      "status": "Closed",
+      "openDate": "2026-12-22",
+      "closeDate": "2026-12-24",
+      "allotmentDate": "2026-12-28",
+      "listingDate": "2026-12-30",
+      "lowerPrice": 93,
+      "upperPrice": 98,
+      "lotSize": 153,
+      "issueSizeCr": 3409.29,
+      "subscription": {
+        "qib": 1.47,
+        "nii": 1.82,
+        "bNii": 1.42,
+        "sNii": 2.63,
+        "retail": 2.98,
+        "total": 1.84
+      },
+      "gmp": 1,
+      "gmpPct": 1.02,
+      "gmpSource": "unofficial-dec23",
+      "gmpHistory": [
+        { "date": "2026-12-21", "gmp": 3.75 },
+        { "date": "2026-12-22", "gmp": 3 },
+        { "date": "2026-12-23", "gmp": 1 }
+      ]
+    }
+  ]
+}

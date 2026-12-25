@@ -1,0 +1,77 @@
+name: Update Live Indian IPO Data
+
+on:
+  schedule:
+    # Mon-Fri IST: 10:30 AM, 1:00 PM, 3:30 PM, 5:15 PM (UTC = IST - 5:30)
+    - cron: '0 5 * * 1-5'
+    - cron: '30 7 * * 1-5'
+    - cron: '0 10 * * 1-5'
+    - cron: '45 11 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipo-data-update
+  cancel-in-progress: false
+
+jobs:
+  fetch-and-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository (no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup Node.js 22 LTS (cache disabled for security)
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install dependencies (lifecycle scripts disabled)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          else
+            echo "::warning::package-lock.json not committed yet. Run 'npm install' locally and commit package-lock.json so CI enforces strict npm ci."
+            npm install --ignore-scripts --no-audit --no-fund
+          fi
+
+      - name: Syntax check scripts & frontend
+        run: npm run verify
+
+      - name: Fetch live IPO & GMP data
+        env:
+          IPOALERTS_API_KEY: ${{ secrets.IPOALERTS_API_KEY }}
+          IPOALERTS_TIER: ${{ secrets.IPOALERTS_TIER }}
+          GMP_SOURCE_URL: ${{ secrets.GMP_SOURCE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: npm run update
+
+      - name: Commit and push updated data/ipos.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet data/ipos.json; then
+            echo "No changes in IPO data. Skipping commit."
+            exit 0
+          fi
+          git add data/ipos.json
+          git commit -m "chore(data): update live IPO snapshot [skip ci]"
+          AUTH_HEADER=$(printf "x-access-token:%s" "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_HEADER}"
+          git pull --rebase origin main
+          git push origin HEAD:main

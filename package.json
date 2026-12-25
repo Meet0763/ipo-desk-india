@@ -1,0 +1,20 @@
+{
+  "name": "ipo-desk-india",
+  "version": "3.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Hardened, auto-updating private Indian IPO Subscription, SEBI Category & GMP PWA Tracker",
+  "scripts": {
+    "update": "node scripts/fetch-ipo-data.mjs",
+    "verify": "node --check scripts/fetch-ipo-data.mjs && node --check scripts/generate-icons.mjs && node --check app.js && node --check sw.js",
+    "generate-icons": "node scripts/generate-icons.mjs",
+    "build:pages": "node -e \"import('node:fs').then(fs=>{fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist/data',{recursive:true});for(const f of ['index.html','styles.css','app.js','manifest.json','sw.js','_headers','robots.txt'])fs.copyFileSync(f,'dist/'+f);fs.cpSync('icons','dist/icons',{recursive:true});fs.copyFileSync('data/ipos.json','dist/data/ipos.json');})\"",
+    "serve": "npx serve ."
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
