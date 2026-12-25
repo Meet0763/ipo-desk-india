@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
-import * as cheerio from 'cheerio';
+import { parseGmpHtmlTable } from './gmp-html-parser.mjs';
 
 const DATA_PATH = path.resolve('data/ipos.json');
 const OVERRIDES_PATH = path.resolve('data/gmp-overrides.json');
@@ -227,35 +227,6 @@ async function readJsonSafe(filePath, fallback) {
 }
 
 /**
- * Clean IPO name noise appended inside table cells on sites like InvestorGain / IPO Watch
- */
-function cleanIpoNameForSlug(raw) {
-  return String(raw || '')
-    .replace(/\b(mainboard|mainline|bse\s*sme|nse\s*emerge|sme|open|upcoming|closed|ipo|ltd|limited|india)\b/gi, ' ')
-    .replace(/L@[\d.,]+.*$/i, ' ')
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/**
- * Parse GMP value from formats like: "₹12 (8.45%)", "+₹15", "-3", "₹ 10.5", "--", "N/A"
- */
-function parseGmpCell(text) {
-  const cleaned = String(text || '').replace(/,/g, '').trim();
-  if (!cleaned || /^(-+|--|n\/a|na|tba)$/i.test(cleaned)) {
-    return null;
-  }
-  if (/^0(?:\.0+)?$/.test(cleaned)) return 0;
-  const beforeParen = cleaned.split('(')[0];
-  const match = beforeParen.match(/[-+]?\s*₹?\s*(\d+(?:\.\d+)?)/);
-  if (!match) return null;
-  const val = parseFloat(match[1]);
-  if (!Number.isFinite(val)) return null;
-  return /-\s*₹?\s*\d/.test(beforeParen) ? -val : val;
-}
-
-/**
  * Primary Official Feed: IPOAlerts.in
  * Free tier: status=open only, max limit=1/request, 6 req/min, 25 req/day.
  * Pro tier (IPOALERTS_TIER=pro): open + upcoming, limit=3/request.
@@ -417,59 +388,10 @@ async function fetchExternalGmpMap({ debug = false } = {}) {
     }
 
     const html = await readTextBounded(res);
-    const $ = cheerio.load(html);
-
-    $('table').each((tableIdx, table) => {
-      const headerRow = $(table).find('thead tr').first().length
-        ? $(table).find('thead tr').first()
-        : $(table).find('tr').first();
-
-      const headers = headerRow
-        .find('th, td')
-        .map((_, el) => $(el).text().replace(/\s+/g, ' ').trim().toLowerCase())
-        .get();
-
-      if (headers.length < 2) return;
-
-      const nameCol = headers.findIndex(h => /name|company|ipo/i.test(h));
-      const gmpCol = headers.findIndex(h => /\bgmp\b|grey\s*market|premium/i.test(h));
-
-      if (nameCol === -1 || gmpCol === -1) return;
-
-      const bodyRows = $(table).find('tbody tr').length
-        ? $(table).find('tbody tr')
-        : $(table).find('tr').slice(1);
-
-      let matchedInTable = 0;
-      bodyRows.each((_, tr) => {
-        const cells = $(tr).find('td');
-        if (cells.length <= Math.max(nameCol, gmpCol)) return;
-
-        const nameCell = cells.eq(nameCol).clone();
-        nameCell.find('span, small, .badge, sup, sub').remove();
-        const linkText = nameCell.find('a').first().text().replace(/\s+/g, ' ').trim();
-        const rawName = linkText || nameCell.text().replace(/\s+/g, ' ').trim();
-        const key = slugify(cleanIpoNameForSlug(rawName));
-        if (!key) return;
-
-        const rawGmp = cells.eq(gmpCol).text().replace(/\s+/g, ' ').trim();
-        const gmpVal = parseGmpCell(rawGmp);
-
-        if (gmpVal !== null && !gmpMap.has(key)) {
-          gmpMap.set(key, gmpVal);
-          matchedInTable++;
-        }
-
-        if (debug && matchedInTable <= 8) {
-          console.log(`  [table ${tableIdx}] "${rawName}" -> slug="${key}" | gmpCell="${rawGmp}" -> ${gmpVal}`);
-        }
-      });
-
-      if (debug) {
-        console.log(`[GMP] Table #${tableIdx}: headers=${JSON.stringify(headers)} | matched=${matchedInTable}`);
-      }
-    });
-
+    const parsedMap = parseGmpHtmlTable(html, { debug });
+    for (const [key, value] of parsedMap) {
+      if (!gmpMap.has(key)) gmpMap.set(key, value);
+    }
     console.log(`[GMP] Parsed ${gmpMap.size} HTML entries`);
   } catch (err) {
     console.warn(`[GMP] Scraper skipped: ${err.message || err.name || 'Error'}`);
