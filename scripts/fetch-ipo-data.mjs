@@ -248,11 +248,13 @@ async function fetchFromIpoAlerts() {
       if (requestsMade > 0) await sleep(1500);
       const qs = new URLSearchParams({
         status,
-        type: 'EQ,SME',
         limit: String(pageLimit),
         page: String(page),
       });
-      if (IS_PRO) qs.set('includeGmp', 'true');
+      if (IS_PRO) {
+        qs.set('type', 'EQ,SME');
+        qs.set('includeGmp', 'true');
+      }
 
       const res = await safeFetch(`https://api.ipoalerts.in/ipos?${qs}`, {
         headers: { 'x-api-key': API_KEY, 'Accept': 'application/json' },
@@ -273,9 +275,12 @@ async function fetchFromIpoAlerts() {
       const list = Array.isArray(payload.ipos) ? payload.ipos : [];
 
       for (const item of list) {
+        const itemType = String(item.type || '').toUpperCase();
+        if (!['EQ', 'SME'].includes(itemType)) continue;
+
         const { lowerPrice, upperPrice } = parsePriceRange(item);
         const lotSize = Math.round(num(item.minQty ?? item.lotSize ?? item.marketLot));
-        const board = String(item.type || '').toUpperCase() === 'SME' ? 'SME' : 'Mainboard';
+        const board = itemType === 'SME' ? 'SME' : 'Mainboard';
         const parsedGmp = parseGmpObject(item.gmp);
 
         combined.push({
