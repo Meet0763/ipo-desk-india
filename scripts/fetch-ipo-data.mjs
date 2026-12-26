@@ -260,7 +260,12 @@ async function fetchFromIpoAlerts() {
       requestsMade++;
 
       if (!res.ok) {
-        throw new Error(`IPOAlerts HTTP ${res.status} (status=${status}, page=${page})`);
+        const detail = (await readTextBounded(res))
+          .replaceAll(API_KEY, '[redacted]')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 500);
+        throw new Error(`IPOAlerts HTTP ${res.status} (status=${status}, page=${page})${detail ? `: ${detail}` : ''}`);
       }
 
       const payload = await readJsonBounded(res);
@@ -474,7 +479,11 @@ async function main() {
     }
   }
 
-  const fetchedIds = new Set((fetchedIpos || []).map(i => i.id));
+  if (!fetchedIpos) {
+    throw new Error(`All IPO data sources failed; leaving data/ipos.json unchanged. ${warnings.join(' | ')}`);
+  }
+
+  const fetchedIds = new Set(fetchedIpos.map(i => i.id));
   const retainedPrevious = [];
 
   if (fetchedIpos) {
