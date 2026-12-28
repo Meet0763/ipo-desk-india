@@ -6,10 +6,10 @@
   "description": "Hardened, auto-updating private Indian IPO Subscription, SEBI Category & GMP PWA Tracker",
   "scripts": {
     "update": "node scripts/fetch-ipo-data.mjs",
-    "verify": "node --check scripts/fetch-ipo-data.mjs && node --check scripts/gmp-html-parser.mjs && node --check scripts/generate-icons.mjs && node --check app.js && node --check sw.js && node --test",
+    "verify": "node --check scripts/fetch-ipo-data.mjs && node --check scripts/gmp-html-parser.mjs && node --check scripts/ipo-metrics.mjs && node --check scripts/build-pages.mjs && node --check scripts/generate-icons.mjs && node --check worker/alphave-parser.mjs && node --check worker/index.mjs && node --check functions/api/ipos.js && node --check app.js && node --check sw.js && node --test",
     "test": "node --test",
     "generate-icons": "node scripts/generate-icons.mjs",
-    "build:pages": "node -e \"import('node:fs').then(fs=>{fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist/data',{recursive:true});for(const f of ['index.html','styles.css','app.js','manifest.json','sw.js','_headers','robots.txt'])fs.copyFileSync(f,'dist/'+f);fs.cpSync('icons','dist/icons',{recursive:true});fs.copyFileSync('data/ipos.json','dist/data/ipos.json');})\"",
+    "build:pages": "node scripts/build-pages.mjs",
     "serve": "npx serve ."
   },
   "dependencies": {

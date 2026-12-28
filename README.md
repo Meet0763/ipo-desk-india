@@ -1,33 +1,47 @@
-# IPO Desk India v3 (Hardened + Private Cloudflare Pages)
+# IPO Desk India — Cloudflare Worker + KV tracker
 
-Private, zero-cost Indian Mainboard & SME IPO tracker powered by GitHub Actions (on a **Private** GitHub repository), Cloudflare Pages, and Cloudflare Zero Trust Access.
+Private Indian IPO tracker hosted on Cloudflare Pages. A separate Cloudflare Worker refreshes the snapshot from Alphave's public IPO table every 15 minutes and writes it to KV; a same-origin Pages Function reads that KV snapshot for the browser. GitHub Actions no longer fetches data.
 
-## Security & Reliability Hardening in v3
-- **Node 24-native, SHA-pinned GitHub Actions:** `actions/checkout@v7.0.1` and `actions/setup-node@v7.0.0` (Node 22 LTS) with `persist-credentials: false`, `package-manager-cache: false`, and `npm ci --ignore-scripts`.
-- **Token isolation without CLI arg leaks:** `GITHUB_TOKEN` is passed only to the final Git push step via `GIT_CONFIG_*` environment variables (never `.git/config`, never CLI args).
-- **SSRF & OOM protection in fetcher:** `safeFetch()` validates every redirect hop (HTTPS-only, blocks private/loopback/link-local IPv4 & IPv6 addresses) and caps response bodies at 2 MB.
-- **Holiday-safe IPO retention:** Upcoming IPOs stay `Upcoming` on market holidays/weekends instead of being flipped to `Closed`.
-- **Strictest CSP (zero `'unsafe-inline'`, zero `data:`, zero external CDNs):** External `styles.css` + `app.js`, native inline SVG charts, and Cloudflare Pages `_headers`.
-- **Automated syntax gate:** `npm run verify` runs `node --check` on every JS file in CI before execution.
+## Data and limitations
 
-## Quick Local Verification
+- Source page: `https://alphave.in/ipo/gmp` (public HTML page; this project does not call Alphave's disallowed `/api/` or `/backend/` paths).
+- The public table contains IPO dates, board, price band, lot size, issue size, overall subscription and reported GMP. Category subscription splits are left unknown when the table does not publish them.
+- GMP is unofficial and unregulated. Profit per lot is only `GMP × lot size` before fees and taxes, not a listing prediction.
+- The Worker keeps the previous KV snapshot if the source is unavailable or its table structure cannot be parsed. Check Worker Cron Trigger logs if the UI reports a stale snapshot.
+
+## Local verification
 
 ```bash
-cd ipo-desk-india
-npm install
+npm ci
 npm run verify
 npm run build:pages
-npm run serve
 ```
 
-> **Important:** Commit the generated `package-lock.json` before pushing so GitHub Actions enforces strict `npm ci --ignore-scripts`.
+The static Pages output is `dist/`; the `functions/` directory stays at the repository root because Cloudflare Pages discovers Functions there.
 
-## Deploy Privately on Cloudflare Pages (₹0/month)
+## Cloudflare setup
 
-1. Push to a **Private** GitHub repository (`main` branch), including `package-lock.json`.
-2. In GitHub: **Settings → Actions → General → Workflow permissions → Read and write permissions**, and add `IPOALERTS_API_KEY` (plus optional `GMP_SOURCE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) under **Settings → Secrets and variables → Actions**.
-3. In Cloudflare Dashboard: **Workers & Pages → Create → Pages → Import an existing Git repository** → select your private repo:
-   - **Build command:** `npm run build:pages`
-   - **Build output directory:** `dist`
-   - **Environment variable:** `SKIP_DEPENDENCY_INSTALL` = `true`
-4. Lock both `<your-project>.pages.dev` and `*.<your-project>.pages.dev` with **Cloudflare Access** (email-only Allow policy, 1-month session duration).
+### 1. Create one KV namespace
+
+In Cloudflare Dashboard, open **Workers & Pages → KV → Create namespace** and create a namespace such as `IPO_DATA`. Copy its namespace ID (it is an identifier, not a secret).
+
+### 2. Configure and deploy the Cron Worker
+
+1. Replace `REPLACE_WITH_THE_CREATED_KV_NAMESPACE_ID` in `wrangler.worker.jsonc` with the namespace ID.
+2. In **Workers & Pages**, create a Worker connected to this private GitHub repository. Grant GitHub access only to `ipo-desk-india`.
+3. Set the Worker build root to the repository root. Use `wrangler.worker.jsonc` and set the deploy command to `npx wrangler deploy --config wrangler.worker.jsonc`.
+4. Confirm the Worker has the `IPO_DATA` KV binding and the Cron Trigger `*/15 * * * *`.
+
+### 3. Bind the same KV namespace to Pages Functions
+
+In the existing Pages project, open **Settings → Functions → KV namespace bindings**. Add binding name `IPO_DATA` and select the exact same namespace. Apply it to Production (and Preview if you use previews), then deploy the Pages changes. The browser reads `/api/ipos` from this same-origin Function, so no CORS or public Worker API is needed.
+
+The first Cron run should seed KV within 15 minutes. Until then, `/api/ipos` returns 503 and the UI explicitly labels the bundled snapshot as a fallback.
+
+### 4. Keep the site private
+
+Keep the existing Cloudflare Access email-only policy on the production Pages hostname and preview hostnames. The `/api/ipos` route is same-origin and receives the same Access protection.
+
+## UI
+
+Use **Cards / Table** to change the overview. Cards and table rows include a GMP sparkline, latest overall subscription, estimated listing price, and gross profit per lot. The detail panel shows up to 120 source-timestamped GMP observations (not a promise of 15-minute source updates) and marks unavailable subscription categories as `—` rather than zero.

@@ -1,6 +1,20 @@
 'use strict';
 
+import {
+  profitPerLot,
+  sparklinePoints,
+  computeGmpPct,
+  deriveDisplayStage,
+  countIposByStage,
+  filterIpos,
+  groupIposByStage,
+  formatShortDate,
+  getIstDate,
+  STAGE_META,
+} from './scripts/ipo-metrics.mjs';
+
 const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+const INR_PRECISE = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 const NUM = new Intl.NumberFormat('en-IN');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({
@@ -16,7 +30,18 @@ const safeNum = (v, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-const state = { ipos: [], filter: 'All', selectedId: null };
+const state = {
+  ipos: [],
+  stageFilter: 'All',
+  showSme: true,
+  query: '',
+  sortBy: 'default',
+  view: 'cards',
+  selectedId: null,
+};
+
+const detailDialog = document.getElementById('detailDialog');
+const detailPanel = document.getElementById('detailPanel');
 
 function computeSebiCategories(boardMode, rawPrice, rawLot) {
   const upperPrice = safeNum(rawPrice, 0);
@@ -90,16 +115,13 @@ function renderCategoryTable(rows) {
   `;
 }
 
-/**
- * Zero-dependency inline SVG GMP trend chart (no external CDN required)
- */
 function renderGmpChartSvg(rawHistory) {
   const history = Array.isArray(rawHistory)
     ? rawHistory.filter(h => h && typeof h.date === 'string' && Number.isFinite(Number(h.gmp)))
     : [];
 
   if (!history.length) {
-    return '<p class="sub-text">No historical GMP snapshots recorded yet.</p>';
+    return '<p class="sub-text">No GMP observations recorded yet.</p>';
   }
 
   const w = 440;
@@ -139,7 +161,7 @@ function renderGmpChartSvg(rawHistory) {
   const labelStep = Math.max(1, Math.ceil(coords.length / 6));
 
   return `
-    <svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Day-by-day GMP trend">
+    <svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Reported GMP observations">
       ${yTicks.map(t => `
         <line class="chart-grid" x1="${padL}" y1="${t.y}" x2="${w - padR}" y2="${t.y}" />
         <text class="chart-axis-text" x="${padL - 8}" y="${t.y + 4}" text-anchor="end">${esc(t.label)}</text>
@@ -189,183 +211,468 @@ function clearBanner() {
   banner.textContent = '';
 }
 
-function renderGrid() {
-  const grid = document.getElementById('ipoGrid');
-  const filtered = state.ipos.filter(ipo => {
-    if (state.filter === 'All') return true;
-    if (state.filter === 'Mainboard' || state.filter === 'SME') return ipo.board === state.filter;
-    return ipo.status === state.filter;
-  });
-
-  if (!filtered.length) {
-    grid.innerHTML = '<div class="card"><p class="sub-text">No IPOs match this filter in data/ipos.json.</p></div>';
-    return;
-  }
-
-  grid.innerHTML = filtered.map(ipo => {
-    const lowerPrice = safeNum(ipo.lowerPrice, 0);
-    const upperPrice = safeNum(ipo.upperPrice, 0);
-    const hasGmp = ipo.gmp !== null && ipo.gmp !== undefined && Number.isFinite(Number(ipo.gmp));
-    const gmpVal = hasGmp ? safeNum(ipo.gmp, 0) : null;
-    const gmpPct = hasGmp && Number.isFinite(Number(ipo.gmpPct)) ? safeNum(ipo.gmpPct, 0) : null;
-
-    const gmpText = !hasGmp
-      ? 'N/A'
-      : `₹${gmpVal}${gmpPct !== null ? ` (${gmpPct >= 0 ? '+' : ''}${gmpPct}%)` : ''}`;
-    const gmpClass = hasGmp ? (gmpVal > 0 ? 'pos' : gmpVal < 0 ? 'neg' : '') : '';
-    const estList = hasGmp && upperPrice > 0 ? `₹${(upperPrice + gmpVal).toFixed(1)}` : '—';
-    const totalSub = safeNum(ipo.subscription?.total, 0);
-    const statusClass = ['open', 'upcoming', 'closed'].includes(String(ipo.status || '').toLowerCase())
-      ? String(ipo.status).toLowerCase()
-      : 'closed';
-
-    return `
-      <article class="card ${state.selectedId === ipo.id ? 'selected' : ''}" data-ipo-id="${esc(ipo.id)}">
-        <div class="card-top">
-          <div>
-            <div class="ipo-name">${esc(ipo.name)}</div>
-            <div class="ipo-dates">
-              ${esc(ipo.openDate || 'TBA')} → ${esc(ipo.closeDate || 'TBA')} · ₹${lowerPrice}–₹${upperPrice}
-            </div>
-          </div>
-          <div>
-            <span class="tag ${statusClass}">${esc(ipo.status)}</span>
-            <span class="tag board">${esc(ipo.board)}</span>
-          </div>
-        </div>
-        <div class="metrics">
-          <div class="metric">
-            <div class="metric-label">GMP (Unofficial)</div>
-            <div class="metric-val ${gmpClass}">${esc(gmpText)}</div>
-          </div>
-          <div class="metric">
-            <div class="metric-label">Total Sub</div>
-            <div class="metric-val">${totalSub.toFixed(2)}x</div>
-          </div>
-          <div class="metric">
-            <div class="metric-label">Est. Listing</div>
-            <div class="metric-val">${esc(estList)}</div>
-          </div>
-        </div>
-      </article>
-    `;
-  }).join('');
+function formatSourceTime(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit',
+  }).format(date) + ' IST';
 }
 
-function selectIpo(id) {
-  state.selectedId = id;
-  renderGrid();
-  const ipo = state.ipos.find(i => i.id === id);
-  const panel = document.getElementById('detailPanel');
-  if (!ipo) {
-    panel.hidden = true;
-    return;
-  }
+function formatGmpValue(gmpVal) {
+  if (gmpVal === null) return 'N/A';
+  return Number.isInteger(gmpVal) ? `₹${gmpVal}` : `₹${gmpVal.toFixed(2)}`;
+}
 
+function formatPct(gmpPct) {
+  if (gmpPct === null) return '';
+  return `${gmpPct > 0 ? '+' : ''}${gmpPct.toFixed(2)}%`;
+}
+
+function gmpToneClass(val) {
+  if (val === null) return 'muted-val';
+  if (val > 0) return 'pos';
+  if (val < 0) return 'neg';
+  return 'flat';
+}
+
+function formatIssueSize(issueSizeCr) {
+  return issueSizeCr > 0 ? `₹${issueSizeCr >= 100 ? Math.round(issueSizeCr) : issueSizeCr.toFixed(1)} Cr` : 'TBA';
+}
+
+function formatPriceBand(lowerPrice, upperPrice) {
+  if (upperPrice <= 0) return 'TBA';
+  if (lowerPrice > 0 && lowerPrice !== upperPrice) return `₹${lowerPrice}–${upperPrice}`;
+  return `₹${upperPrice}`;
+}
+
+function formatSub(totalSub) {
+  if (totalSub === null) return '—';
+  return `${totalSub >= 100 ? totalSub.toFixed(1) : totalSub.toFixed(2)}x`;
+}
+
+function renderSparklineSvg(history, name, latestGmp) {
+  const points = sparklinePoints(history, 96, 26);
+  if (!points) return '<span class="sparkline-empty">No history yet</span>';
+  const negClass = latestGmp !== null && latestGmp < 0 ? ' neg' : '';
+  return `<svg class="sparkline${negClass}" viewBox="0 0 96 26" role="img" aria-label="Reported GMP observations for ${esc(name)}"><polyline points="${points}" /></svg>`;
+}
+
+function enrichIpo(ipo, todayIst) {
   const lowerPrice = safeNum(ipo.lowerPrice, 0);
   const upperPrice = safeNum(ipo.upperPrice, 0);
   const lotSize = Math.round(safeNum(ipo.lotSize, 0));
   const issueSizeCr = safeNum(ipo.issueSizeCr, 0);
+  const hasGmp = ipo.gmp !== null && ipo.gmp !== undefined && Number.isFinite(Number(ipo.gmp));
+  const gmpVal = hasGmp ? safeNum(ipo.gmp, 0) : null;
+  const gmpPct = hasGmp ? computeGmpPct(gmpVal, upperPrice, ipo.gmpPct) : null;
+  const estList = hasGmp && upperPrice > 0 ? INR_PRECISE.format(upperPrice + gmpVal) : '—';
+  const totalSub = ipo.subscription?.total === null || ipo.subscription?.total === undefined
+    ? null : safeNum(ipo.subscription.total, null);
+  const lotProfit = hasGmp ? profitPerLot(gmpVal, lotSize) : null;
+  const stage = deriveDisplayStage(ipo, todayIst);
+  const stageMeta = STAGE_META[stage];
+  const sourceTime = formatSourceTime(ipo.gmpUpdatedAt);
+  const obsCount = Array.isArray(ipo.gmpHistory)
+    ? ipo.gmpHistory.filter(h => h && Number.isFinite(Number(h.gmp))).length
+    : 0;
+  return {
+    ipo,
+    lowerPrice,
+    upperPrice,
+    lotSize,
+    issueSizeCr,
+    hasGmp,
+    gmpVal,
+    gmpPct,
+    estList,
+    totalSub,
+    lotProfit,
+    stage,
+    stageMeta,
+    sourceTime,
+    obsCount,
+  };
+}
+
+function renderCard(row) {
+  const { ipo, lowerPrice, upperPrice, lotSize, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, stage, stageMeta, sourceTime, obsCount } = row;
+  const gmpClass = gmpToneClass(gmpVal);
+  const profitClass = lotProfit === null ? 'muted-val' : lotProfit < 0 ? 'neg' : lotProfit > 0 ? 'pos' : '';
+  const isSme = ipo.board === 'SME';
+  const bidWindow = `${formatShortDate(ipo.openDate)} – ${formatShortDate(ipo.closeDate)}`;
+  const milestone = stage === 'Pending' && ipo.allotmentDate
+    ? `Allot: ${formatShortDate(ipo.allotmentDate)}`
+    : ipo.listingDate
+      ? `Lists: ${formatShortDate(ipo.listingDate)}`
+      : '';
+  const trendSub = [
+    obsCount > 0 ? `${obsCount} obs` : '',
+    sourceTime || '',
+  ].filter(Boolean).join(' · ');
+
+  return `
+    <article class="card ${state.selectedId === ipo.id ? 'selected' : ''}" data-ipo-id="${esc(ipo.id)}" tabindex="0" role="button" aria-label="View details for ${esc(ipo.name)}">
+      <div class="card-top">
+        <div class="card-heading">
+          <div class="ipo-title-row">
+            <span class="status-dot ${stageMeta.css}" title="${esc(stageMeta.label)}"></span>
+            <h3 class="ipo-name">${esc(ipo.name)}</h3>
+          </div>
+          <div class="card-sub">
+            <span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span>
+            ${ipo.symbol ? `<span>${esc(ipo.symbol)}</span>` : ''}
+          </div>
+        </div>
+        <div class="gmp-badge ${gmpClass}">
+          ${esc(formatGmpValue(gmpVal))}
+          ${gmpPct !== null ? `<small>${esc(formatPct(gmpPct))}</small>` : ''}
+        </div>
+      </div>
+
+      <div class="card-metrics">
+        <div class="kv"><span class="kv-k">Price</span><span class="kv-v">${esc(formatPriceBand(lowerPrice, upperPrice))}</span></div>
+        <div class="kv"><span class="kv-k">Issue Size</span><span class="kv-v">${esc(formatIssueSize(issueSizeCr))}</span></div>
+        <div class="kv"><span class="kv-k">Lot Size</span><span class="kv-v">${lotSize > 0 ? `${NUM.format(lotSize)} sh` : 'TBA'}</span></div>
+        <div class="kv"><span class="kv-k">Total Sub</span><span class="kv-v">${totalSub === null ? '—' : esc(formatSub(totalSub))}</span></div>
+        <div class="kv"><span class="kv-k">Est. Listing</span><span class="kv-v">${esc(estList)}</span></div>
+        <div class="kv"><span class="kv-k">Profit / Lot</span><span class="kv-v ${profitClass}">${lotProfit === null ? '—' : esc(INR.format(lotProfit))}</span></div>
+      </div>
+
+      <div class="card-dates">
+        <span>Bid: ${esc(bidWindow)}</span>
+        ${milestone ? `<span>${esc(milestone)}</span>` : ''}
+      </div>
+
+      <div class="card-trend">
+        <div class="trend-meta">
+          <span class="metric-label">GMP trend</span>
+          ${trendSub ? `<span class="source-time">${esc(trendSub)}</span>` : ''}
+        </div>
+        ${renderSparklineSvg(ipo.gmpHistory, ipo.name, gmpVal)}
+      </div>
+    </article>`;
+}
+
+function renderTable(rows) {
+  return `
+    <div class="table-card">
+      <div class="table-wrap">
+        <table class="ipo-table">
+          <thead>
+            <tr>
+              <th>IPO</th>
+              <th>Board</th>
+              <th>Price</th>
+              <th>Issue Size</th>
+              <th>Lot</th>
+              <th>GMP (Unofficial)</th>
+              <th>Sub</th>
+              <th>Est. Listing</th>
+              <th>Profit / Lot</th>
+              <th>Dates</th>
+              <th>Trend</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(row => {
+              const { ipo, lowerPrice, upperPrice, lotSize, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, sourceTime } = row;
+              const gmpClass = gmpToneClass(gmpVal);
+              const profitClass = lotProfit === null ? 'muted-val' : lotProfit < 0 ? 'neg' : lotProfit > 0 ? 'pos' : '';
+              const isSme = ipo.board === 'SME';
+              return `
+                <tr class="${state.selectedId === ipo.id ? 'selected' : ''}" data-ipo-id="${esc(ipo.id)}" tabindex="0" role="button" aria-label="View details for ${esc(ipo.name)}">
+                  <td>
+                    <span class="table-name">${esc(ipo.name)}</span>
+                    <span class="table-sub">${ipo.symbol ? esc(ipo.symbol) : esc(formatShortDate(ipo.listingDate))}</span>
+                  </td>
+                  <td><span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span></td>
+                  <td>${esc(formatPriceBand(lowerPrice, upperPrice))}</td>
+                  <td>${esc(formatIssueSize(issueSizeCr))}</td>
+                  <td>${lotSize > 0 ? NUM.format(lotSize) : '—'}</td>
+                  <td class="${gmpClass}">
+                    <strong>${esc(formatGmpValue(gmpVal))}</strong>${gmpPct !== null ? ` <small>(${esc(formatPct(gmpPct))})</small>` : ''}
+                    ${sourceTime ? `<span class="source-time">${esc(sourceTime)}</span>` : ''}
+                  </td>
+                  <td>${totalSub === null ? '—' : esc(formatSub(totalSub))}</td>
+                  <td>${esc(estList)}</td>
+                  <td class="${profitClass}">${lotProfit === null ? '—' : esc(INR.format(lotProfit))}</td>
+                  <td>
+                    <span>${esc(formatShortDate(ipo.openDate))} – ${esc(formatShortDate(ipo.closeDate))}</span>
+                    ${ipo.listingDate ? `<span class="table-sub">Lists ${esc(formatShortDate(ipo.listingDate))}</span>` : ''}
+                  </td>
+                  <td>${renderSparklineSvg(ipo.gmpHistory, ipo.name, gmpVal)}</td>
+                </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function updateSummary(todayIst) {
+  const counts = countIposByStage(state.ipos, todayIst, { showSme: state.showSme });
+  document.getElementById('kpiOpen').textContent = String(counts.Open);
+  document.getElementById('kpiUpcoming').textContent = String(counts.Upcoming);
+  document.getElementById('kpiPending').textContent = String(counts.Pending);
+  document.getElementById('kpiListed').textContent = String(counts.Listed);
+
+  const heroSummary = document.getElementById('heroSummary');
+  if (state.ipos.length) {
+    const scope = state.showSme ? 'Mainboard & SME' : 'Mainboard';
+    heroSummary.textContent = `Tracking ${counts.total} ${scope} IPO${counts.total === 1 ? '' : 's'} — ${counts.Open} open for bidding right now.`;
+  }
+
+  document.querySelectorAll('.kpi-card[data-stage]').forEach(btn => {
+    const isActive = state.stageFilter === btn.dataset.stage;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
+
+  const activeBar = document.getElementById('activeFilterBar');
+  const activeText = document.getElementById('activeFilterText');
+  const parts = [];
+  if (state.stageFilter !== 'All') parts.push(`Stage: ${STAGE_META[state.stageFilter]?.label || state.stageFilter}`);
+  if (!state.showSme) parts.push('SME hidden');
+  if (state.query.trim()) parts.push(`Search: “${state.query.trim()}”`);
+  if (parts.length) {
+    activeBar.hidden = false;
+    activeText.textContent = `Active filters — ${parts.join(' · ')}`;
+  } else {
+    activeBar.hidden = true;
+    activeText.textContent = '';
+  }
+}
+
+function renderDashboard() {
+  const todayIst = getIstDate();
+  updateSummary(todayIst);
+
+  const container = document.getElementById('ipoSections');
+  const filtered = filterIpos(state.ipos, {
+    stageFilter: state.stageFilter,
+    showSme: state.showSme,
+    query: state.query,
+    todayIst,
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <p>${state.ipos.length ? 'No IPOs match your current filters.' : 'No IPO records are available yet.'}</p>
+        ${state.ipos.length ? '<button type="button" class="btn active" id="emptyResetBtn">Reset filters</button>' : ''}
+      </div>`;
+    const resetBtn = document.getElementById('emptyResetBtn');
+    if (resetBtn) resetBtn.addEventListener('click', resetFilters);
+    return;
+  }
+
+  const groups = groupIposByStage(filtered, { todayIst, sortBy: state.sortBy });
+  container.innerHTML = groups.map(group => {
+    const enriched = group.items.map(ipo => enrichIpo(ipo, todayIst));
+    const countLabel = `${enriched.length} IPO${enriched.length === 1 ? '' : 's'}`;
+    const body = state.view === 'table'
+      ? renderTable(enriched)
+      : `<div class="grid">${enriched.map(renderCard).join('')}</div>`;
+    return `
+      <section class="stage-section stage-${group.css}" aria-label="${esc(group.label)}">
+        <div class="stage-header">
+          <div class="stage-title-wrap">
+            <h2>${esc(group.label)}</h2>
+            <span class="stage-count">${esc(countLabel)}</span>
+          </div>
+        </div>
+        ${body}
+      </section>`;
+  }).join('');
+}
+
+function renderDetailContent(ipo) {
+  const todayIst = getIstDate();
+  const { lowerPrice, upperPrice, lotSize, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, stageMeta, sourceTime } = enrichIpo(ipo, todayIst);
   const sub = ipo.subscription || {};
 
-  const qib = safeNum(sub.qib, 0);
-  const nii = safeNum(sub.nii, 0);
-  const bNii = safeNum(sub.bNii, 0);
-  const sNii = safeNum(sub.sNii, 0);
-  const retail = safeNum(sub.retail, 0);
-  const total = safeNum(sub.total, 0);
+  const qib = sub.qib === null || sub.qib === undefined ? null : safeNum(sub.qib, null);
+  const nii = sub.nii === null || sub.nii === undefined ? null : safeNum(sub.nii, null);
+  const bNii = sub.bNii === null || sub.bNii === undefined ? null : safeNum(sub.bNii, null);
+  const sNii = sub.sNii === null || sub.sNii === undefined ? null : safeNum(sub.sNii, null);
+  const retail = sub.retail === null || sub.retail === undefined ? null : safeNum(sub.retail, null);
 
-  const maxSub = Math.max(1, qib, nii, bNii, sNii, retail, total);
-  const hasSplits = qib + nii + retail > 0;
-  const rows = [
+  const maxSub = Math.max(1, ...[qib, nii, bNii, sNii, retail, totalSub].filter(v => v !== null));
+  const hasSplits = [qib, nii, retail].some(v => v !== null);
+  const subRows = [
     ['QIB (Institutions)', qib],
     ['NII Total (HNI)', nii],
     ['  ↳ Big HNI (bNII > ₹10L)', bNii],
     ['  ↳ Small HNI (sNII ₹2L–₹10L)', sNii],
     ['Retail (RII)', retail],
-    ['Overall Total', total],
+    ['Overall Total', totalSub],
   ];
 
-  panel.hidden = false;
-  panel.innerHTML = `
-    <h2>${esc(ipo.name)} <span class="tag board">${esc(ipo.board)}</span></h2>
-    <p class="sub-text">
-      Price Band: ₹${lowerPrice}–₹${upperPrice} · Lot: ${lotSize} shares · Issue Size: ${issueSizeCr > 0 ? `₹${issueSizeCr} Cr` : 'TBA'} · Allotment: ${esc(ipo.allotmentDate || 'TBA')} · Listing: ${esc(ipo.listingDate || 'TBA')}
-    </p>
+  const gmpClass = gmpToneClass(gmpVal);
+  const profitClass = lotProfit === null ? 'muted-val' : lotProfit < 0 ? 'neg' : lotProfit > 0 ? 'pos' : '';
+  const isSme = ipo.board === 'SME';
+
+  const metaBits = [
+    ipo.symbol ? `Symbol: ${ipo.symbol}` : '',
+    sourceTime ? `GMP updated ${sourceTime}` : '',
+  ].filter(Boolean);
+
+  detailPanel.innerHTML = `
+    <div class="detail-header">
+      <div>
+        <h2 id="detailTitle">
+          ${esc(ipo.name)}
+          <span class="tag ${stageMeta.css}">${esc(stageMeta.shortLabel)}</span>
+          <span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span>
+        </h2>
+        ${metaBits.length ? `<p class="hint">${esc(metaBits.join(' · '))}</p>` : ''}
+      </div>
+      <button type="button" class="close-btn" id="closeDetailBtn" aria-label="Close detail dialog">×</button>
+    </div>
+
+    <div class="detail-stats">
+      <div class="detail-stat">
+        <div class="metric-label">GMP (Unofficial)</div>
+        <div class="metric-val ${gmpClass}">${esc(formatGmpValue(gmpVal))}${gmpPct !== null ? ` (${esc(formatPct(gmpPct))})` : ''}</div>
+      </div>
+      <div class="detail-stat">
+        <div class="metric-label">Est. Listing</div>
+        <div class="metric-val">${esc(estList)}</div>
+      </div>
+      <div class="detail-stat">
+        <div class="metric-label">Profit / Lot (Gross)</div>
+        <div class="metric-val ${profitClass}">${lotProfit === null ? '—' : esc(INR_PRECISE.format(lotProfit))}</div>
+      </div>
+      <div class="detail-stat">
+        <div class="metric-label">Total Subscription</div>
+        <div class="metric-val">${totalSub === null ? '—' : esc(formatSub(totalSub))}</div>
+      </div>
+    </div>
+
+    <div class="detail-dates">
+      <span>Price Band: <strong>${esc(formatPriceBand(lowerPrice, upperPrice))}</strong></span>
+      <span>Lot: <strong>${lotSize > 0 ? `${NUM.format(lotSize)} shares` : 'TBA'}</strong></span>
+      <span>Issue Size: <strong>${esc(formatIssueSize(issueSizeCr))}</strong></span>
+      <span>Open: <strong>${esc(formatShortDate(ipo.openDate))}</strong></span>
+      <span>Close: <strong>${esc(formatShortDate(ipo.closeDate))}</strong></span>
+      <span>Allotment: <strong>${esc(formatShortDate(ipo.allotmentDate))}</strong></span>
+      <span>Listing: <strong>${esc(formatShortDate(ipo.listingDate))}</strong></span>
+    </div>
 
     <div class="two-col">
       <div>
-        <h3 class="section-title">Live Subscription Breakdown</h3>
-        ${rows.map(([label, val]) => `
+        <h3 class="section-title">Subscription Breakdown</h3>
+        ${subRows.map(([label, val]) => `
           <div class="bar-row">
-            <div class="bar-head"><span>${esc(label)}</span><strong>${val.toFixed(2)}x</strong></div>
-            <progress class="sub-progress" value="${val}" max="${maxSub}"></progress>
+            <div class="bar-head"><span>${esc(label)}</span><strong>${val === null ? '—' : `${val.toFixed(2)}x`}</strong></div>
+            ${val === null ? '' : `<progress class="sub-progress" value="${val}" max="${maxSub}"></progress>`}
           </div>
         `).join('')}
-        ${!hasSplits && total > 0 ? '<p class="hint">Free API reports overall subscription only. Add QIB/bNII/sNII/Retail splits in data/gmp-overrides.json if needed.</p>' : ''}
+        ${!hasSplits && totalSub !== null ? '<p class="hint">The source reports overall subscription only; category breakdown is unavailable.</p>' : ''}
+        <p class="hint">Gross estimated profit per lot = <code>GMP × lot shares</code> (excludes fees and taxes).</p>
       </div>
       <div>
-        <h3 class="section-title">Day-by-Day GMP Trend (${esc(ipo.gmpSource || 'unofficial')})</h3>
+        <h3 class="section-title">Reported GMP Observations (${esc(ipo.gmpSource || 'unofficial')})</h3>
         <div class="chart-box">${renderGmpChartSvg(ipo.gmpHistory)}</div>
       </div>
     </div>
 
-    <h3 class="section-title">SEBI Category Minimums & Lot Matrix</h3>
+    <h3 class="section-title">SEBI Category Minimums &amp; Lot Matrix</h3>
     <div class="table-wrap">${renderCategoryTable(computeSebiCategories(ipo.board, upperPrice, lotSize))}</div>
   `;
 
-  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  document.getElementById('closeDetailBtn').addEventListener('click', closeDetail);
+}
+
+function openIpoDetail(id) {
+  const ipo = state.ipos.find(i => i.id === id);
+  if (!ipo) return;
+  state.selectedId = id;
+  renderDashboard();
+  renderDetailContent(ipo);
+  if (!detailDialog.open && typeof detailDialog.showModal === 'function') {
+    detailDialog.showModal();
+  }
+}
+
+function closeDetail() {
+  if (detailDialog.open) detailDialog.close();
+}
+
+function resetFilters() {
+  state.stageFilter = 'All';
+  state.showSme = true;
+  state.query = '';
+  state.sortBy = 'default';
+  document.getElementById('searchInput').value = '';
+  document.getElementById('sortSelect').value = 'default';
+  const smeBtn = document.getElementById('smeToggle');
+  smeBtn.classList.add('on');
+  smeBtn.setAttribute('aria-checked', 'true');
+  renderDashboard();
+}
+
+async function fetchSnapshot(url) {
+  const res = await fetch(`${url}?t=${Date.now()}`, {
+    cache: 'no-store', credentials: 'same-origin', redirect: 'manual',
+  });
+  if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
+    throw new Error('Access sign-in is required');
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!(res.headers.get('content-type') || '').includes('application/json')) {
+    throw new Error('The endpoint did not return JSON');
+  }
+  return res.json();
 }
 
 async function loadLiveFeed() {
   const statusEl = document.getElementById('syncStatus');
   clearBanner();
+  let payload;
+  let liveError = null;
+  let isLive = true;
 
   try {
-    const res = await fetch(`./data/ipos.json?t=${Date.now()}`, {
-      cache: 'no-store',
-      credentials: 'same-origin',
-      redirect: 'manual',
-    });
-
-    if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
-      statusEl.textContent = 'Session Expired';
-      showBanner('warn', 'Your private Cloudflare Access session expired. Sign in again to refresh live data.', { showReloadAuth: true });
-      return;
-    }
-
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      statusEl.textContent = 'Auth Required';
-      showBanner('warn', 'Received a non-JSON response (likely an expired login session). Tap Sign In Again.', { showReloadAuth: true });
-      return;
-    }
-
-    const payload = await res.json();
-    state.ipos = Array.isArray(payload.ipos) ? payload.ipos : [];
-    const meta = payload.meta || {};
-    statusEl.textContent = `Updated: ${meta.lastUpdatedIst || 'Unknown'}`;
-
-    if (meta.lastUpdatedIso) {
-      const ageHrs = (Date.now() - new Date(meta.lastUpdatedIso).getTime()) / 36e5;
-      if (Number.isFinite(ageHrs) && ageHrs > 24) {
-        showBanner('warn', `Heads up: Feed was last updated ${Math.round(ageHrs)} hours ago (source: ${meta.source || 'unknown'}). Check GitHub Actions logs.`);
-      }
-    }
-    if (Array.isArray(meta.warnings) && meta.warnings.length) {
-      showBanner('warn', `Pipeline notice: ${meta.warnings[0]}`);
-    }
-
-    renderGrid();
-    if (state.ipos.length) {
-      const keepSelected = state.ipos.some(i => i.id === state.selectedId);
-      selectIpo(keepSelected ? state.selectedId : state.ipos[0].id);
-    }
+    payload = await fetchSnapshot('./api/ipos');
   } catch (err) {
-    statusEl.textContent = 'Feed Error';
-    showBanner('err', `Could not load data/ipos.json (${err.message}). If opening locally via file://, run "npm run serve" instead.`);
+    if (err.message === 'Access sign-in is required') {
+      statusEl.textContent = 'Session expired';
+      showBanner('warn', 'Your Cloudflare Access session expired. Sign in again to load live data.', { showReloadAuth: true });
+      return;
+    }
+    liveError = err;
+    isLive = false;
+    try {
+      payload = await fetchSnapshot('./data/ipos.json');
+    } catch (fallbackError) {
+      statusEl.textContent = 'Feed unavailable';
+      showBanner('err', `Could not load live or bundled IPO data (${fallbackError.message}).`);
+      return;
+    }
+  }
+
+  state.ipos = Array.isArray(payload.ipos) ? payload.ipos : [];
+  const meta = payload.meta || {};
+  statusEl.textContent = `${isLive ? 'Live' : 'Fallback'}: ${meta.lastUpdatedIst || 'Unknown'}`;
+  if (!isLive) {
+    showBanner('warn', `Live Worker data unavailable (${liveError?.message || 'unknown error'}); showing bundled fallback snapshot.`);
+  } else if (meta.lastUpdatedIso) {
+    const ageMins = (Date.now() - new Date(meta.lastUpdatedIso).getTime()) / 60000;
+    if (Number.isFinite(ageMins) && ageMins > 45) {
+      showBanner('warn', `Worker snapshot is ${Math.round(ageMins)} minutes old. Check the Cloudflare Worker Cron Trigger.`);
+    }
+  }
+  if (Array.isArray(meta.warnings) && meta.warnings.length) {
+    showBanner('warn', `Live feed notice: ${meta.warnings[0]}`);
+  }
+
+  renderDashboard();
+  if (detailDialog.open && state.selectedId) {
+    const refreshed = state.ipos.find(i => i.id === state.selectedId);
+    if (refreshed) renderDetailContent(refreshed);
   }
 }
 
@@ -376,20 +683,66 @@ function updateCalculator() {
   document.getElementById('calcTableWrap').innerHTML = renderCategoryTable(computeSebiCategories(board, price, lot));
 }
 
-document.getElementById('ipoGrid').addEventListener('click', e => {
-  const card = e.target.closest('.card[data-ipo-id]');
-  if (card) selectIpo(card.dataset.ipoId);
+// Delegated click + keyboard events for cards and table rows
+const sectionsEl = document.getElementById('ipoSections');
+sectionsEl.addEventListener('click', e => {
+  const target = e.target.closest('[data-ipo-id]');
+  if (target) openIpoDetail(target.dataset.ipoId);
+});
+sectionsEl.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const target = e.target.closest('[data-ipo-id]');
+  if (!target) return;
+  e.preventDefault();
+  openIpoDetail(target.dataset.ipoId);
 });
 
-document.querySelectorAll('.btn[data-filter]').forEach(btn => {
+// Close dialog on backdrop click or Esc
+detailDialog.addEventListener('click', e => {
+  if (e.target === detailDialog) closeDetail();
+});
+detailDialog.addEventListener('close', () => {
+  state.selectedId = null;
+  renderDashboard();
+});
+
+// KPI stage cards
+document.querySelectorAll('.kpi-card[data-stage]').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.btn[data-filter]').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    state.filter = btn.dataset.filter;
-    renderGrid();
+    const stage = btn.dataset.stage;
+    state.stageFilter = state.stageFilter === stage ? 'All' : stage;
+    renderDashboard();
   });
 });
 
+// View toggle
+document.querySelectorAll('.btn[data-view]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.btn[data-view]').forEach(item => {
+      item.classList.toggle('active', item === btn);
+      item.setAttribute('aria-pressed', String(item === btn));
+    });
+    state.view = btn.dataset.view;
+    renderDashboard();
+  });
+});
+
+// Search, sort, SME switch, reset, refresh
+document.getElementById('searchInput').addEventListener('input', e => {
+  state.query = e.target.value;
+  renderDashboard();
+});
+document.getElementById('sortSelect').addEventListener('change', e => {
+  state.sortBy = e.target.value;
+  renderDashboard();
+});
+document.getElementById('smeToggle').addEventListener('click', e => {
+  state.showSme = !state.showSme;
+  e.currentTarget.classList.toggle('on', state.showSme);
+  e.currentTarget.setAttribute('aria-checked', String(state.showSme));
+  renderDashboard();
+});
+document.getElementById('clearFiltersBtn').addEventListener('click', resetFilters);
 document.getElementById('refreshBtn').addEventListener('click', loadLiveFeed);
 ['calcBoard', 'calcPrice', 'calcLot'].forEach(id =>
   document.getElementById(id).addEventListener('input', updateCalculator)
@@ -401,3 +754,4 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 
 updateCalculator();
 loadLiveFeed();
+window.setInterval(loadLiveFeed, 5 * 60 * 1000);

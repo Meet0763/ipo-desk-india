@@ -1,9 +1,11 @@
-const CACHE_NAME = 'ipo-desk-v4';
+const CACHE_NAME = 'ipo-desk-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './scripts/ipo-metrics.mjs',
+  './data/ipos.json',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -33,6 +35,25 @@ self.addEventListener('fetch', event => {
 
   // Never intercept Cloudflare Access auth endpoints or cross-origin requests
   if (url.origin !== self.location.origin || url.pathname.startsWith('/cdn-cgi/')) {
+    return;
+  }
+
+  // Network-first for the same-origin Pages Function backed by the Worker KV snapshot.
+  if (url.pathname.endsWith('/api/ipos')) {
+    const cacheKey = new Request(new URL('./api/ipos', self.location.href));
+    event.respondWith(
+      fetch(event.request)
+        .then(async res => {
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put(cacheKey, res.clone());
+            return res;
+          }
+          return (await caches.match(cacheKey)) || res;
+        })
+        .catch(async () => (await caches.match(cacheKey)) || Response.error())
+    );
     return;
   }
 
