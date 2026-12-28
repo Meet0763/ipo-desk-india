@@ -1,4 +1,5 @@
 export const STAGE_ORDER = ['Open', 'Upcoming', 'Pending', 'Listed'];
+export const UPCOMING_WINDOW_DAYS = 7;
 
 export const STAGE_META = {
   Open: { label: 'Open for Bidding', shortLabel: 'Open', css: 'open' },
@@ -70,6 +71,20 @@ export function formatShortDate(isoDate) {
   const day = Number(match[3]);
   if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return 'TBA';
   return `${day} ${SHORT_MONTHS[monthIdx]}`;
+}
+
+export function addDaysIso(isoDate, days) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ''))) return '';
+  const ms = Date.parse(`${isoDate}T00:00:00Z`) + days * 86_400_000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function isConfirmedNextWeek(ipo, todayIst = getIstDate(), daysAhead = UPCOMING_WINDOW_DAYS) {
+  if (!ipo || deriveDisplayStage(ipo, todayIst) !== 'Upcoming') return false;
+  const openDate = String(ipo.openDate || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(openDate)) return false;
+  const maxDate = addDaysIso(todayIst, daysAhead);
+  return openDate > todayIst && openDate <= maxDate;
 }
 
 export function deriveDisplayStage(ipo, todayIst = getIstDate()) {

@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex, nofollow" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <title>IPO Desk India — Live GMP & Subscription Tracker</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -32,9 +32,15 @@
   <main class="container">
     <div id="statusBanner" class="banner" hidden></div>
 
+    <nav class="page-tabs" aria-label="Dashboard pages">
+      <button type="button" class="page-tab active" data-page="overview" aria-current="page">Overview</button>
+      <button type="button" class="page-tab" data-page="upcoming">Upcoming <span class="tab-badge" id="tabUpcomingCount">0</span></button>
+      <button type="button" class="page-tab" data-page="listed">Past 30 Days <span class="tab-badge" id="tabListedCount">0</span></button>
+    </nav>
+
     <section class="hero-strip" aria-label="Dashboard summary">
       <div class="hero-copy">
-        <h1>Live IPO GMP Dashboard</h1>
+        <h1 id="heroTitle">Live IPO GMP Dashboard</h1>
         <p id="heroSummary" class="hero-sub">Tracking Indian Mainboard &amp; SME IPOs with unofficial GMP, subscription demand, and SEBI lot math.</p>
       </div>
       <div class="kpi-grid" id="kpiGrid" role="group" aria-label="Filter IPOs by stage">

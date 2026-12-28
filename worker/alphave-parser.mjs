@@ -344,10 +344,15 @@ function mapHubIpo(item, multiLotMap, priceUpdatedAt, now) {
 
   const board = String(item.type || '').toLowerCase() === 'sme' ? 'SME' : 'Mainboard';
   const rawStatus = String(item.status || '').toLowerCase();
-  const status = rawStatus === 'open' ? 'Open' : rawStatus === 'upcoming' ? 'Upcoming' : 'Closed';
   const openDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.openDate || '')) ? item.openDate : '';
   const closeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.closeDate || '')) ? item.closeDate : '';
   const listingDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.listingDate || '')) ? item.listingDate : '';
+  const todayParts = istDateParts(now);
+  const todayIso = `${todayParts.year}-${todayParts.month}-${todayParts.day}`;
+  const status = rawStatus === 'listed' ? 'Closed'
+    : openDate && openDate > todayIso ? 'Upcoming'
+      : rawStatus === 'open' ? 'Open'
+        : ['upcoming', 'announced', 'scheduled'].includes(rawStatus) ? 'Upcoming' : 'Closed';
   const lowerPrice = finiteOrNull(item.priceLow, { positiveOnly: true, decimals: 2 }) ?? 0;
   const upperPrice = finiteOrNull(item.priceHigh, { positiveOnly: true, decimals: 2 }) ?? lowerPrice;
   const issueSizeCr = finiteOrNull(item.issueSizeCr, { positiveOnly: true, decimals: 2 }) ?? 0;
@@ -414,7 +419,12 @@ export function parseAlphaveIpoHub(html, now = new Date()) {
 
   for (const item of items) {
     const rawStatus = String(item?.status || '').toLowerCase();
-    if (!['open', 'upcoming', 'closed', 'listed'].includes(rawStatus)) continue;
+    const hasConfirmedFutureOpen = /^\d{4}-\d{2}-\d{2}$/.test(String(item?.openDate || ''))
+      && item.openDate > todayIso
+      && rawStatus !== 'withdrawn'
+      && rawStatus !== 'listed';
+    const isKnownStatus = ['open', 'upcoming', 'announced', 'scheduled', 'closed', 'listed'].includes(rawStatus);
+    if (!isKnownStatus && !hasConfirmedFutureOpen) continue;
     if (rawStatus === 'listed') {
       const age = daysBetweenIso(item?.listingDate, todayIso);
       if (age === null || age < 0 || age > MAX_LISTED_DAYS) continue;

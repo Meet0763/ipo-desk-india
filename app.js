@@ -10,8 +10,11 @@ import {
   filterIpos,
   groupIposByStage,
   formatShortDate,
+  addDaysIso,
+  isConfirmedNextWeek,
   getIstDate,
   STAGE_META,
+  UPCOMING_WINDOW_DAYS,
 } from './scripts/ipo-metrics.mjs';
 
 const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
@@ -31,9 +34,15 @@ const safeNum = (v, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+const INITIAL_PAGE = (() => {
+  const hash = String(location.hash || '').replace(/^#/, '');
+  return ['overview', 'upcoming', 'listed'].includes(hash) ? hash : 'overview';
+})();
+
 const state = {
   ipos: [],
-  stageFilter: 'All',
+  page: INITIAL_PAGE,
+  stageFilter: INITIAL_PAGE === 'upcoming' ? 'Upcoming' : INITIAL_PAGE === 'listed' ? 'Listed' : 'All',
   showSme: true,
   query: '',
   sortBy: 'default',
@@ -547,17 +556,54 @@ function renderTable(rows, stage) {
     </div>`;
 }
 
+function setPage(page, { updateHash = true } = {}) {
+  const normalized = ['overview', 'upcoming', 'listed'].includes(page) ? page : 'overview';
+  state.page = normalized;
+  state.stageFilter = normalized === 'upcoming' ? 'Upcoming' : normalized === 'listed' ? 'Listed' : 'All';
+  if (updateHash) {
+    const targetHash = normalized === 'overview' ? '' : `#${normalized}`;
+    if (location.hash !== targetHash) {
+      history.replaceState(null, '', targetHash || location.pathname + location.search);
+    }
+  }
+  renderDashboard();
+}
+
 function updateSummary(todayIst) {
   const counts = countIposByStage(state.ipos, todayIst, { showSme: state.showSme });
+  const upcomingWeekCount = state.ipos.filter(ipo =>
+    (state.showSme || ipo.board !== 'SME') && isConfirmedNextWeek(ipo, todayIst, UPCOMING_WINDOW_DAYS)
+  ).length;
   document.getElementById('kpiOpen').textContent = String(counts.Open);
-  document.getElementById('kpiUpcoming').textContent = String(counts.Upcoming);
+  document.getElementById('kpiUpcoming').textContent = String(upcomingWeekCount);
   document.getElementById('kpiPending').textContent = String(counts.Pending);
   document.getElementById('kpiListed').textContent = String(counts.Listed);
+  document.getElementById('tabUpcomingCount').textContent = String(upcomingWeekCount);
+  document.getElementById('tabListedCount').textContent = String(counts.Listed);
 
+  document.querySelectorAll('.page-tab[data-page]').forEach(tab => {
+    const isActive = state.page === tab.dataset.page;
+    tab.classList.toggle('active', isActive);
+    if (isActive) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  });
+
+  const heroTitle = document.getElementById('heroTitle');
   const heroSummary = document.getElementById('heroSummary');
-  if (state.ipos.length) {
-    const scope = state.showSme ? 'Mainboard & SME' : 'Mainboard';
-    heroSummary.textContent = `Tracking ${counts.total} ${scope} IPO${counts.total === 1 ? '' : 's'} — ${counts.Open} open for bidding right now.`;
+  const scope = state.showSme ? 'Mainboard & SME' : 'Mainboard';
+  const windowStart = formatShortDate(addDaysIso(todayIst, 1));
+  const windowEnd = formatShortDate(addDaysIso(todayIst, UPCOMING_WINDOW_DAYS));
+  if (state.page === 'upcoming') {
+    heroTitle.textContent = 'Upcoming IPOs (Next 7 Days)';
+    heroSummary.textContent = `Confirmed ${scope} IPOs opening ${windowStart} – ${windowEnd} with live GMP, price band, lot size, and estimated listing.`;
+  } else if (state.page === 'listed') {
+    heroTitle.textContent = 'Past 30 Days — Listed IPOs';
+    heroSummary.textContent = `Tracking ${counts.Listed} ${scope} IPO${counts.Listed === 1 ? '' : 's'} listed in the last 30 days with final GMP, last apply date, listing price, and current price.`;
+  } else {
+    heroTitle.textContent = 'Live IPO GMP Dashboard';
+    if (state.ipos.length) {
+      heroSummary.textContent = `Tracking ${counts.total} ${scope} IPO${counts.total === 1 ? '' : 's'} — ${counts.Open} open for bidding right now.`;
+    }
   }
 
   document.querySelectorAll('.kpi-card[data-stage]').forEach(btn => {
@@ -569,7 +615,9 @@ function updateSummary(todayIst) {
   const activeBar = document.getElementById('activeFilterBar');
   const activeText = document.getElementById('activeFilterText');
   const parts = [];
-  if (state.stageFilter !== 'All') parts.push(`Stage: ${STAGE_META[state.stageFilter]?.label || state.stageFilter}`);
+  if (state.page === 'overview' && state.stageFilter !== 'All') {
+    parts.push(`Stage: ${STAGE_META[state.stageFilter]?.label || state.stageFilter}`);
+  }
   if (!state.showSme) parts.push('SME hidden');
   if (state.query.trim()) parts.push(`Search: “${state.query.trim()}”`);
   if (parts.length) {
@@ -586,14 +634,46 @@ function renderDashboard() {
   updateSummary(todayIst);
 
   const container = document.getElementById('ipoSections');
-  const filtered = filterIpos(state.ipos, {
+  let filtered = filterIpos(state.ipos, {
     stageFilter: state.stageFilter,
     showSme: state.showSme,
     query: state.query,
     todayIst,
   });
 
+  let laterConfirmed = [];
+  if (state.page === 'upcoming') {
+    const nextWeek = filtered.filter(ipo => isConfirmedNextWeek(ipo, todayIst, UPCOMING_WINDOW_DAYS));
+    laterConfirmed = filtered.filter(ipo => !isConfirmedNextWeek(ipo, todayIst, UPCOMING_WINDOW_DAYS));
+    filtered = nextWeek;
+  }
+
   if (!filtered.length) {
+    if (state.page === 'upcoming') {
+      const windowStart = formatShortDate(addDaysIso(todayIst, 1));
+      const windowEnd = formatShortDate(addDaysIso(todayIst, UPCOMING_WINDOW_DAYS));
+      const openCount = countIposByStage(state.ipos, todayIst, { showSme: state.showSme }).Open;
+      const hasSearchOrSme = !state.showSme || state.query.trim().length > 0;
+      const laterSection = laterConfirmed.length
+        ? `<div class="empty-meta">Confirmed later (beyond 7 days): ${laterConfirmed.length} IPO${laterConfirmed.length === 1 ? '' : 's'}.</div>`
+        : '';
+      container.innerHTML = `
+        <div class="empty-state">
+          <p>${hasSearchOrSme ? 'No confirmed upcoming IPOs match your current filters.' : `No confirmed IPOs opening in the next 7 days (${esc(windowStart)} – ${esc(windowEnd)}).`}</p>
+          <p class="empty-meta">Confirmed issues with announced open dates appear here automatically with live GMP, price band, lot size, issue size, and estimated listing.</p>
+          ${laterSection}
+          <button type="button" class="btn active" id="emptyBackOpenBtn">${hasSearchOrSme ? 'Reset filters' : `View Open IPOs (${openCount})`}</button>
+        </div>`;
+      const actionBtn = document.getElementById('emptyBackOpenBtn');
+      if (actionBtn) {
+        actionBtn.addEventListener('click', () => {
+          if (hasSearchOrSme) resetFilters();
+          else setPage('overview');
+        });
+      }
+      return;
+    }
+
     container.innerHTML = `
       <div class="empty-state">
         <p>${state.ipos.length ? 'No IPOs match your current filters.' : 'No IPO records are available yet.'}</p>
@@ -618,14 +698,17 @@ function renderDashboard() {
         statsHtml = `<span class="stage-stats">Avg listing: <strong class="${avgClass}">${esc(formatPct(avgGain))}</strong> · ${positiveCount}/${withGain.length} positive</span>`;
       }
     }
+    const label = group.stage === 'Upcoming' && state.page === 'upcoming'
+      ? `Confirmed Upcoming (${formatShortDate(addDaysIso(todayIst, 1))} – ${formatShortDate(addDaysIso(todayIst, UPCOMING_WINDOW_DAYS))})`
+      : group.label;
     const body = state.view === 'table'
       ? renderTable(enriched, group.stage)
       : `<div class="grid">${enriched.map(renderCard).join('')}</div>`;
     return `
-      <section class="stage-section stage-${group.css}" aria-label="${esc(group.label)}">
+      <section class="stage-section stage-${group.css}" aria-label="${esc(label)}">
         <div class="stage-header">
           <div class="stage-title-wrap">
-            <h2>${esc(group.label)}</h2>
+            <h2>${esc(label)}</h2>
             <span class="stage-count">${esc(countLabel)}</span>
           </div>
           ${statsHtml}
@@ -769,10 +852,10 @@ function closeDetail() {
 }
 
 function resetFilters() {
-  state.stageFilter = 'All';
   state.showSme = true;
   state.query = '';
   state.sortBy = 'default';
+  if (state.page === 'overview') state.stageFilter = 'All';
   document.getElementById('searchInput').value = '';
   document.getElementById('sortSelect').value = 'default';
   const smeBtn = document.getElementById('smeToggle');
@@ -873,10 +956,31 @@ detailDialog.addEventListener('close', () => {
   renderDashboard();
 });
 
+// Page tabs
+document.querySelectorAll('.page-tab[data-page]').forEach(tab => {
+  tab.addEventListener('click', () => setPage(tab.dataset.page));
+});
+
+window.addEventListener('hashchange', () => {
+  const hash = String(location.hash || '').replace(/^#/, '');
+  const nextPage = ['overview', 'upcoming', 'listed'].includes(hash) ? hash : 'overview';
+  if (nextPage !== state.page) setPage(nextPage, { updateHash: false });
+});
+
 // KPI stage cards
 document.querySelectorAll('.kpi-card[data-stage]').forEach(btn => {
   btn.addEventListener('click', () => {
     const stage = btn.dataset.stage;
+    if (stage === 'Upcoming') {
+      setPage(state.page === 'upcoming' ? 'overview' : 'upcoming');
+      return;
+    }
+    if (stage === 'Listed') {
+      setPage(state.page === 'listed' ? 'overview' : 'listed');
+      return;
+    }
+    state.page = 'overview';
+    history.replaceState(null, '', location.pathname + location.search);
     state.stageFilter = state.stageFilter === stage ? 'All' : stage;
     renderDashboard();
   });

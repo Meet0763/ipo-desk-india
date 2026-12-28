@@ -6,6 +6,8 @@ import {
   computeGmpPct,
   computeReturnPct,
   formatShortDate,
+  addDaysIso,
+  isConfirmedNextWeek,
   deriveDisplayStage,
   countIposByStage,
   filterIpos,
@@ -73,4 +75,14 @@ test('computes listing/current return percentages and sorts listed IPOs by retur
   ];
   assert.deepEqual(groupIposByStage(listed, { todayIst: '2026-12-28', sortBy: 'listingGain' })[0].items.map(i => i.id), ['high', 'low']);
   assert.deepEqual(groupIposByStage(listed, { todayIst: '2026-12-28', sortBy: 'currentReturn' })[0].items.map(i => i.id), ['high', 'low']);
+});
+
+test('identifies confirmed upcoming IPOs opening within the next 7 days', () => {
+  const today = '2026-12-28';
+  assert.equal(addDaysIso(today, 7), '2027-01-04');
+  assert.equal(isConfirmedNextWeek({ openDate: '2026-12-29', closeDate: '2026-12-31', status: 'Upcoming' }, today), true);
+  assert.equal(isConfirmedNextWeek({ openDate: '2027-01-04', closeDate: '2027-01-06', status: 'Upcoming' }, today), true);
+  assert.equal(isConfirmedNextWeek({ openDate: '2027-01-05', closeDate: '2027-01-07', status: 'Upcoming' }, today), false);
+  assert.equal(isConfirmedNextWeek({ openDate: '2026-12-28', closeDate: '2026-12-30', status: 'Open' }, today), false);
+  assert.equal(isConfirmedNextWeek({ openDate: '', closeDate: '', status: 'Upcoming' }, today), false);
 });

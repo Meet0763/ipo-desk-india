@@ -156,6 +156,22 @@ test('parses active and past-30-day listed IPOs with listing price, current pric
           currentPrice: 110,
         },
         {
+          slug: 'confirmed-upcoming',
+          name: 'Confirmed Next Week Limited',
+          symbol: 'CNWL',
+          type: 'mainboard',
+          status: 'filed',
+          openDate: '2027-01-02',
+          closeDate: '2027-01-05',
+          listingDate: '2027-01-08',
+          priceLow: 110,
+          priceHigh: 120,
+          lotSize: 125,
+          issueSizeCr: 500,
+          gmp: 18,
+          gmpAsOf: '2026-12-28T07:05:00Z',
+        },
+        {
           slug: 'filed-only',
           name: 'Filed Corp',
           symbol: '',
@@ -169,14 +185,17 @@ test('parses active and past-30-day listed IPOs with listing price, current pric
   const escapedPayload = JSON.stringify(payload);
   const hubHtml = `<!doctype html><table><tr><td><a href="/ipo/conceptia-technologies">Conceptia</a><span>3200 sh · 2 lots</span></td></tr></table><script>self.__next_f.push([1,${escapedPayload}])</script>`;
   const result = parseAlphaveIpoHub(hubHtml, NOW);
-  assert.deepEqual(result.ipos.map(i => i.id), ['conceptia-technologies', 'anjali-labtech']);
+  assert.deepEqual(result.ipos.map(i => i.id), ['conceptia-technologies', 'confirmed-upcoming', 'anjali-labtech']);
   assert.equal(result.ipos[0].lotSize, 1600);
   assert.equal(result.ipos[0].minLots, 2);
   assert.equal(result.ipos[0].subscription.qib, 0.01);
-  assert.equal(result.ipos[1].status, 'Closed');
-  assert.equal(result.ipos[1].closeDate, '2026-12-22');
-  assert.equal(result.ipos[1].gmp, 258);
-  assert.equal(result.ipos[1].listingPrice, 805.4);
-  assert.equal(result.ipos[1].currentPrice, 830);
-  assert.equal(result.ipos[1].priceUpdatedAt, '2026-12-28T07:20:00.000Z');
+  assert.equal(result.ipos[1].status, 'Upcoming');
+  assert.equal(result.ipos[1].openDate, '2027-01-02');
+  assert.equal(result.ipos[1].gmp, 18);
+  assert.equal(result.ipos[2].status, 'Closed');
+  assert.equal(result.ipos[2].closeDate, '2026-12-22');
+  assert.equal(result.ipos[2].gmp, 258);
+  assert.equal(result.ipos[2].listingPrice, 805.4);
+  assert.equal(result.ipos[2].currentPrice, 830);
+  assert.equal(result.ipos[2].priceUpdatedAt, '2026-12-28T07:20:00.000Z');
 });
