@@ -1,13 +1,23 @@
-# IPO Desk India — Cloudflare Worker + KV tracker
+# IPO Desk India
 
-Private Indian IPO tracker hosted on Cloudflare Pages. A separate Cloudflare Worker refreshes the snapshot from Alphave's public IPO table every 15 minutes and writes it to KV; a same-origin Pages Function reads that KV snapshot for the browser. GitHub Actions no longer fetches data.
+Zero-dependency Indian Mainboard & SME IPO tracker PWA powered by **Cloudflare Pages**, **Pages Functions**, **Workers KV**, and a scheduled **Cloudflare Worker**.
 
-## Data and limitations
+A Cron Worker (`ipo-desk-live-refresh`) refreshes the snapshot from Alphave's public IPO table every 15 minutes and stores it in KV (`IPO_DATA`). A same-origin Pages Function (`/api/ipos`) validates and serves that snapshot to the frontend with `no-store` caching.
 
-- Source page: `https://alphave.in/ipo/gmp` (public HTML page; this project does not call Alphave's disallowed `/api/` or `/backend/` paths).
-- The public table contains IPO dates, board, price band, lot size, issue size, overall subscription and reported GMP. Category subscription splits are left unknown when the table does not publish them.
-- GMP is unofficial and unregulated. Profit per lot is only `GMP × lot size` before fees and taxes, not a listing prediction.
-- The Worker keeps the previous KV snapshot if the source is unavailable or its table structure cannot be parsed. Check Worker Cron Trigger logs if the UI reports a stale snapshot.
+## Features
+
+- **Dashboard overview:** clickable KPI summary cards (`Open`, `Upcoming`, `Pending`, `Listed`) derived from IST dates.
+- **Filtering & views:** **Cards / Table** toggle, live search (name/symbol/board), sort (`Dates`, `GMP %`, `Subscription`, `Profit / Lot`, `Issue Size`), and independent **Show SME** switch.
+- **Grouped stages:** `Open for Bidding`, `Upcoming IPOs`, `Allotment Pending`, and `Recently Listed` (retained up to 30 days after listing).
+- **Detail dialog:** subscription bars (marking unavailable category splits as `—`), up to 120 source-timestamped GMP observations in an inline SVG chart, and a **SEBI Category Minimums & Lot Matrix** (including the Dec 2026 ₹1L SME framework).
+- **Multi-lot SME support:** separates Alphave's multi-lot minimum share totals (`3200 sh · 2 lots`) into true single-lot `lotSize` plus `minLots`, labeling 2-lot SME profits accurately.
+- **Security hardening:** strict CSP (`default-src 'none'`, zero inline scripts/styles, zero external CDNs), `esc()` escaping on all dynamic `innerHTML`, `workers_dev: false` on the refresh Worker, 1.5 MB streaming cap, fail-closed KV writes, and same-origin `/api/ipos`.
+
+## Data & disclaimers
+
+- Source page: `https://alphave.in/ipo/gmp` (public HTML table only — does not call disallowed `/api/` or `/backend/` paths).
+- GMP is unofficial and unregulated. Estimated profit figures are `GMP × shares` before fees and taxes and are not investment advice or listing predictions.
+- The Worker retains the previous KV snapshot if the upstream page is unavailable or its table format changes.
 
 ## Local verification
 
@@ -17,31 +27,30 @@ npm run verify
 npm run build:pages
 ```
 
-The static Pages output is `dist/`; the `functions/` directory stays at the repository root because Cloudflare Pages discovers Functions there.
+Static Pages assets build into `dist/`; `functions/` remains at the repository root for Cloudflare Pages Functions discovery.
 
-## Cloudflare setup
+## Self-hosting on Cloudflare
 
-### 1. Create one KV namespace
+### 1. Create a KV namespace
 
-In Cloudflare Dashboard, open **Workers & Pages → KV → Create namespace** and create a namespace such as `IPO_DATA`. Copy its namespace ID (it is an identifier, not a secret).
+In **Cloudflare Dashboard → Storage & databases → KV**, create a namespace named `IPO_DATA` and copy its namespace ID *(identifier, not a secret)*.
 
-### 2. Configure and deploy the Cron Worker
+### 2. Deploy the Cron Worker
 
-1. Replace `REPLACE_WITH_THE_CREATED_KV_NAMESPACE_ID` in `wrangler.worker.jsonc` with the namespace ID.
-2. In **Workers & Pages**, create a Worker connected to this private GitHub repository. Grant GitHub access only to `ipo-desk-india`.
-3. Set the Worker build root to the repository root. Use `wrangler.worker.jsonc` and set the deploy command to `npx wrangler deploy --config wrangler.worker.jsonc`.
-4. Confirm the Worker has the `IPO_DATA` KV binding and the Cron Trigger `*/15 * * * *`.
+1. Put your KV namespace ID in `wrangler.worker.jsonc`.
+2. In **Workers & Pages**, create a Worker connected to your fork/repository:
+   - **Project name:** `ipo-desk-live-refresh`
+   - **Build command:** *(empty)*
+   - **Deploy command:** `npx wrangler deploy --config wrangler.worker.jsonc`
+   - **Root directory:** `/`
+3. Confirm `IPO_DATA` is bound and the `*/15 * * * *` Cron Trigger is listed under **Settings → Trigger events**.
 
-### 3. Bind the same KV namespace to Pages Functions
+### 3. Bind KV to Cloudflare Pages
 
-In the existing Pages project, open **Settings → Functions → KV namespace bindings**. Add binding name `IPO_DATA` and select the exact same namespace. Apply it to Production (and Preview if you use previews), then deploy the Pages changes. The browser reads `/api/ipos` from this same-origin Function, so no CORS or public Worker API is needed.
+1. In your Pages project, open **Settings → Bindings** *(or **Functions → KV namespace bindings**)* and add `IPO_DATA` → your `IPO_DATA` namespace for **Production**.
+2. Retry/redeploy the latest Pages deployment so `/api/ipos` picks up the binding.
+3. *(Recommended for private/invite-only use)* Enable **Cloudflare Access** with an email allowlist on both `<project>.pages.dev` and `*.<project>.pages.dev`.
 
-The first Cron run should seed KV within 15 minutes. Until then, `/api/ipos` returns 503 and the UI explicitly labels the bundled snapshot as a fallback.
+## License
 
-### 4. Keep the site private
-
-Keep the existing Cloudflare Access email-only policy on the production Pages hostname and preview hostnames. The `/api/ipos` route is same-origin and receives the same Access protection.
-
-## UI
-
-Use **Cards / Table** to change the overview. Cards and table rows include a GMP sparkline, latest overall subscription, estimated listing price, and gross profit per lot. The detail panel shows up to 120 source-timestamped GMP observations (not a promise of 15-minute source updates) and marks unavailable subscription categories as `—` rather than zero.
+MIT — see [LICENSE](./LICENSE).
