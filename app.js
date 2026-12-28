@@ -263,6 +263,8 @@ function enrichIpo(ipo, todayIst) {
   const lowerPrice = safeNum(ipo.lowerPrice, 0);
   const upperPrice = safeNum(ipo.upperPrice, 0);
   const lotSize = Math.round(safeNum(ipo.lotSize, 0));
+  const rawMinLots = Number(ipo.minLots);
+  const minLots = Number.isInteger(rawMinLots) && rawMinLots > 1 ? rawMinLots : 1;
   const issueSizeCr = safeNum(ipo.issueSizeCr, 0);
   const hasGmp = ipo.gmp !== null && ipo.gmp !== undefined && Number.isFinite(Number(ipo.gmp));
   const gmpVal = hasGmp ? safeNum(ipo.gmp, 0) : null;
@@ -270,7 +272,8 @@ function enrichIpo(ipo, todayIst) {
   const estList = hasGmp && upperPrice > 0 ? INR_PRECISE.format(upperPrice + gmpVal) : '—';
   const totalSub = ipo.subscription?.total === null || ipo.subscription?.total === undefined
     ? null : safeNum(ipo.subscription.total, null);
-  const lotProfit = hasGmp ? profitPerLot(gmpVal, lotSize) : null;
+  const lotProfit = hasGmp ? profitPerLot(gmpVal, lotSize, 1) : null;
+  const minAppProfit = hasGmp ? profitPerLot(gmpVal, lotSize, minLots) : null;
   const stage = deriveDisplayStage(ipo, todayIst);
   const stageMeta = STAGE_META[stage];
   const sourceTime = formatSourceTime(ipo.gmpUpdatedAt);
@@ -282,6 +285,7 @@ function enrichIpo(ipo, todayIst) {
     lowerPrice,
     upperPrice,
     lotSize,
+    minLots,
     issueSizeCr,
     hasGmp,
     gmpVal,
@@ -289,6 +293,7 @@ function enrichIpo(ipo, todayIst) {
     estList,
     totalSub,
     lotProfit,
+    minAppProfit,
     stage,
     stageMeta,
     sourceTime,
@@ -297,9 +302,10 @@ function enrichIpo(ipo, todayIst) {
 }
 
 function renderCard(row) {
-  const { ipo, lowerPrice, upperPrice, lotSize, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, stage, stageMeta, sourceTime, obsCount } = row;
+  const { ipo, lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, estList, totalSub, minAppProfit, stage, stageMeta, sourceTime, obsCount } = row;
   const gmpClass = gmpToneClass(gmpVal);
-  const profitClass = lotProfit === null ? 'muted-val' : lotProfit < 0 ? 'neg' : lotProfit > 0 ? 'pos' : '';
+  const profitClass = minAppProfit === null ? 'muted-val' : minAppProfit < 0 ? 'neg' : minAppProfit > 0 ? 'pos' : '';
+  const profitLabel = minLots > 1 ? `Profit (${minLots}L min)` : 'Profit / Lot';
   const isSme = ipo.board === 'SME';
   const bidWindow = `${formatShortDate(ipo.openDate)} – ${formatShortDate(ipo.closeDate)}`;
   const milestone = stage === 'Pending' && ipo.allotmentDate
@@ -337,7 +343,7 @@ function renderCard(row) {
         <div class="kv"><span class="kv-k">Lot Size</span><span class="kv-v">${lotSize > 0 ? `${NUM.format(lotSize)} sh` : 'TBA'}</span></div>
         <div class="kv"><span class="kv-k">Total Sub</span><span class="kv-v">${totalSub === null ? '—' : esc(formatSub(totalSub))}</span></div>
         <div class="kv"><span class="kv-k">Est. Listing</span><span class="kv-v">${esc(estList)}</span></div>
-        <div class="kv"><span class="kv-k">Profit / Lot</span><span class="kv-v ${profitClass}">${lotProfit === null ? '—' : esc(INR.format(lotProfit))}</span></div>
+        <div class="kv"><span class="kv-k">${esc(profitLabel)}</span><span class="kv-v ${profitClass}">${minAppProfit === null ? '—' : esc(INR.format(minAppProfit))}</span></div>
       </div>
 
       <div class="card-dates">
@@ -377,9 +383,9 @@ function renderTable(rows) {
           </thead>
           <tbody>
             ${rows.map(row => {
-              const { ipo, lowerPrice, upperPrice, lotSize, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, sourceTime } = row;
+              const { ipo, lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, estList, totalSub, minAppProfit, sourceTime } = row;
               const gmpClass = gmpToneClass(gmpVal);
-              const profitClass = lotProfit === null ? 'muted-val' : lotProfit < 0 ? 'neg' : lotProfit > 0 ? 'pos' : '';
+              const profitClass = minAppProfit === null ? 'muted-val' : minAppProfit < 0 ? 'neg' : minAppProfit > 0 ? 'pos' : '';
               const isSme = ipo.board === 'SME';
               return `
                 <tr class="${state.selectedId === ipo.id ? 'selected' : ''}" data-ipo-id="${esc(ipo.id)}" tabindex="0" role="button" aria-label="View details for ${esc(ipo.name)}">
@@ -390,14 +396,14 @@ function renderTable(rows) {
                   <td><span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span></td>
                   <td>${esc(formatPriceBand(lowerPrice, upperPrice))}</td>
                   <td>${esc(formatIssueSize(issueSizeCr))}</td>
-                  <td>${lotSize > 0 ? NUM.format(lotSize) : '—'}</td>
+                  <td>${lotSize > 0 ? `${NUM.format(lotSize)}${minLots > 1 ? `<span class="table-sub">min ${minLots} lots</span>` : ''}` : '—'}</td>
                   <td class="${gmpClass}">
                     <strong>${esc(formatGmpValue(gmpVal))}</strong>${gmpPct !== null ? ` <small>(${esc(formatPct(gmpPct))})</small>` : ''}
                     ${sourceTime ? `<span class="source-time">${esc(sourceTime)}</span>` : ''}
                   </td>
                   <td>${totalSub === null ? '—' : esc(formatSub(totalSub))}</td>
                   <td>${esc(estList)}</td>
-                  <td class="${profitClass}">${lotProfit === null ? '—' : esc(INR.format(lotProfit))}</td>
+                  <td class="${profitClass}">${minAppProfit === null ? '—' : `${esc(INR.format(minAppProfit))}${minLots > 1 ? `<span class="table-sub">min ${minLots}L</span>` : ''}`}</td>
                   <td>
                     <span>${esc(formatShortDate(ipo.openDate))} – ${esc(formatShortDate(ipo.closeDate))}</span>
                     ${ipo.listingDate ? `<span class="table-sub">Lists ${esc(formatShortDate(ipo.listingDate))}</span>` : ''}
@@ -490,7 +496,7 @@ function renderDashboard() {
 
 function renderDetailContent(ipo) {
   const todayIst = getIstDate();
-  const { lowerPrice, upperPrice, lotSize, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, stageMeta, sourceTime } = enrichIpo(ipo, todayIst);
+  const { lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, minAppProfit, stageMeta, sourceTime } = enrichIpo(ipo, todayIst);
   const sub = ipo.subscription || {};
 
   const qib = sub.qib === null || sub.qib === undefined ? null : safeNum(sub.qib, null);
@@ -542,8 +548,8 @@ function renderDetailContent(ipo) {
         <div class="metric-val">${esc(estList)}</div>
       </div>
       <div class="detail-stat">
-        <div class="metric-label">Profit / Lot (Gross)</div>
-        <div class="metric-val ${profitClass}">${lotProfit === null ? '—' : esc(INR_PRECISE.format(lotProfit))}</div>
+        <div class="metric-label">${minLots > 1 ? `Min App Profit (${minLots}L)` : 'Profit / Lot (Gross)'}</div>
+        <div class="metric-val ${profitClass}">${minAppProfit === null ? '—' : esc(INR_PRECISE.format(minAppProfit))}</div>
       </div>
       <div class="detail-stat">
         <div class="metric-label">Total Subscription</div>
@@ -553,7 +559,7 @@ function renderDetailContent(ipo) {
 
     <div class="detail-dates">
       <span>Price Band: <strong>${esc(formatPriceBand(lowerPrice, upperPrice))}</strong></span>
-      <span>Lot: <strong>${lotSize > 0 ? `${NUM.format(lotSize)} shares` : 'TBA'}</strong></span>
+      <span>Lot: <strong>${lotSize > 0 ? `${NUM.format(lotSize)} shares${minLots > 1 ? ` (min ${minLots} lots)` : ''}` : 'TBA'}</strong></span>
       <span>Issue Size: <strong>${esc(formatIssueSize(issueSizeCr))}</strong></span>
       <span>Open: <strong>${esc(formatShortDate(ipo.openDate))}</strong></span>
       <span>Close: <strong>${esc(formatShortDate(ipo.closeDate))}</strong></span>
@@ -571,7 +577,7 @@ function renderDetailContent(ipo) {
           </div>
         `).join('')}
         ${!hasSplits && totalSub !== null ? '<p class="hint">The source reports overall subscription only; category breakdown is unavailable.</p>' : ''}
-        <p class="hint">Gross estimated profit per lot = <code>GMP × lot shares</code> (excludes fees and taxes).</p>
+        <p class="hint">Gross estimated profit per single lot = <strong>${lotProfit === null ? '—' : esc(INR_PRECISE.format(lotProfit))}</strong>${minLots > 1 && minAppProfit !== null ? ` · Min ${minLots}-lot application = <strong>${esc(INR_PRECISE.format(minAppProfit))}</strong>` : ''} (<code>GMP × shares</code>; excludes fees and taxes).</p>
       </div>
       <div>
         <h3 class="section-title">Reported GMP Observations (${esc(ipo.gmpSource || 'unofficial')})</h3>

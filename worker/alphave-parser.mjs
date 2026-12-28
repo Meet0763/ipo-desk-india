@@ -154,7 +154,18 @@ function parseRow(cells, columns, now) {
     : today < openDate ? 'Upcoming'
       : today <= closeDate ? 'Open' : 'Closed';
 
+  const multiLotMatch = minimumText.match(/([\d,]+)\s*sh(?:ares?)?\s*[·•]\s*(\d+)\s*lots?\b/i);
   const lotMatch = minimumText.match(/([\d,]+)\s*sh(?:ares?)?\s*(?:\/\s*lot)?/i);
+  let lotSize = lotMatch ? Number(lotMatch[1].replace(/,/g, '')) : 0;
+  let minLots = 1;
+  if (multiLotMatch) {
+    const totalMinShares = Number(multiLotMatch[1].replace(/,/g, ''));
+    const parsedMinLots = Number(multiLotMatch[2]);
+    if (Number.isInteger(parsedMinLots) && parsedMinLots > 0 && totalMinShares > 0 && totalMinShares % parsedMinLots === 0) {
+      lotSize = totalMinShares / parsedMinLots;
+      minLots = parsedMinLots;
+    }
+  }
   const issueSizeCr = parseNumber(issueText, { allowNegative: false });
   const totalSubscription = parseNumber(textContent(subscriptionValueNode || subscriptionCell), { allowNegative: false });
   const gmp = parseNumber(textContent(gmpValueNode || gmpCell));
@@ -171,7 +182,8 @@ function parseRow(cells, columns, now) {
     listingDate: dates.listingDate,
     lowerPrice: priceNumbers[0] || 0,
     upperPrice: priceNumbers[1] || priceNumbers[0] || 0,
-    lotSize: lotMatch ? Number(lotMatch[1].replace(/,/g, '')) : 0,
+    lotSize,
+    ...(minLots > 1 ? { minLots } : {}),
     issueSizeCr: issueSizeCr ?? 0,
     subscription: {
       qib: null,

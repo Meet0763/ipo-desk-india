@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ipo-desk-v6';
+const CACHE_NAME = 'ipo-desk-v7';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -45,9 +45,13 @@ self.addEventListener('fetch', event => {
       fetch(event.request)
         .then(async res => {
           const ct = res.headers.get('content-type') || '';
-          if (res.ok && ct.includes('application/json')) {
+          if (res.ok && !res.redirected && ct.includes('application/json')) {
             const cache = await caches.open(CACHE_NAME);
             await cache.put(cacheKey, res.clone());
+            return res;
+          }
+          // Never mask expired Cloudflare Access auth with stale cached JSON.
+          if (res.type === 'opaqueredirect' || res.redirected || res.status === 401 || res.status === 403) {
             return res;
           }
           return (await caches.match(cacheKey)) || res;

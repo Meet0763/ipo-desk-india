@@ -75,3 +75,22 @@ test('assigns January bidding dates to the next year when the snapshot is late i
   assert.equal(ipo.closeDate, '2027-01-05');
   assert.equal(ipo.listingDate, '2027-01-09');
 });
+
+test('divides multi-lot SME minimum share totals into single-lot size and minLots', () => {
+  const smeHtml = `<table>
+    <thead><tr><th>Company</th><th>Bidding dates</th><th>Price band</th><th>Min invest</th><th>Issue size</th><th>GMP</th><th>Subscription</th></tr></thead>
+    <tbody><tr>
+      <td><a class="ia-co-link" href="/ipo/conceptia-technologies">Conceptia Technologies Limited</a><span class="ia-chip c-sme">SME</span><div>CONCEPTIA</div></td>
+      <td>28 Dec – 30 Dec Lists 04 Jan</td>
+      <td>₹77–81</td>
+      <td><span>₹2,59,200</span><span>3200 sh · 2 lots</span></td>
+      <td>₹21.07 Cr</td>
+      <td><div class="ia-gmp" title="as of 01:00 PM"><span class="ia-gmp-v">₹47.50</span></div></td>
+      <td><div class="ia-sub" title="as of 01:14 PM"><span class="ia-sub-x">22.14×</span></div></td>
+    </tr></tbody>
+  </table>`;
+  const ipo = parseAlphaveIpoListing(smeHtml, NOW).ipos[0];
+  assert.equal(ipo.board, 'SME');
+  assert.equal(ipo.lotSize, 1600);
+  assert.equal(ipo.minLots, 2);
+});
