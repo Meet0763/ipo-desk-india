@@ -195,3 +195,25 @@ test('computes gmpPct on active IPOs and retains recent closed/listed IPOs witho
   assert.deepEqual(snapshot.ipos.map(entry => entry.id), ['oswal-cables', 'recent-listed']);
   assert.equal(snapshot.ipos[1].gmpPct, 12.5);
 });
+
+test('merges multi-source GMP supplements gracefully when one source is unavailable', async () => {
+  const alphaveHtml = `<!doctype html><table><tr><th>Company</th><th>Bidding dates</th><th>Price band</th><th>Min invest</th><th>Issue size</th><th>GMP</th><th>Subscription</th></tr>
+    <tr><td><a href="/ipo/oswal-cables">Oswal Cables Limited</a><span>Mainboard OSWALCABLE</span></td><td>28 Dec – 30 Dec Lists 04 Jan</td><td>₹100–106</td><td>₹14,946 141 sh / lot</td><td>₹453 Cr</td><td><div class="ia-gmp" title="as of 01:00 PM"><span class="ia-gmp-v">₹4</span></div></td><td><div class="ia-sub" title="as of 01:14 PM"><span class="ia-sub-x">0.31×</span></div></td></tr></table>`;
+  const ipoMasterHtml = `<table><thead><tr><th>IPO</th><th>GMP</th></tr></thead><tbody>
+    <tr><th scope="row"><a href="/ipo/oswal-cables-ipo/gmp">Oswal Cables IPO</a></th><td>₹8</td></tr>
+  </tbody></table>`;
+  let saved = null;
+  const env = { IPO_DATA: { get: async () => null, put: async (_k, v) => { saved = JSON.parse(v); } } };
+  const fakeFetch = async url => {
+    if (String(url).includes('alphave.in')) return new Response(alphaveHtml, { status: 200 });
+    if (String(url).includes('ipomaster.net')) return new Response(ipoMasterHtml, { status: 200 });
+    return new Response('unavailable', { status: 503 });
+  };
+  const snapshot = await refreshIpoData(env, fakeFetch, NOW);
+  assert.equal(snapshot.ipos[0].gmp, 6);
+  assert.equal(snapshot.ipos[0].gmpSource, 'consensus-2');
+  assert.deepEqual(snapshot.meta.gmpSources, ['alphave', 'ipomaster']);
+  assert.equal(snapshot.meta.warnings.length, 1);
+  assert.equal(saved.ipos[0].gmpRange.min, 4);
+  assert.equal(saved.ipos[0].gmpRange.max, 8);
+});

@@ -41,6 +41,7 @@ const INITIAL_PAGE = (() => {
 
 const state = {
   ipos: [],
+  activeGmpSources: [],
   page: INITIAL_PAGE,
   stageFilter: INITIAL_PAGE === 'upcoming' ? 'Upcoming' : INITIAL_PAGE === 'listed' ? 'Listed' : 'All',
   showSme: true,
@@ -269,6 +270,53 @@ function renderSparklineSvg(history, name, latestGmp) {
   return `<svg class="sparkline${negClass}" viewBox="0 0 96 26" role="img" aria-label="Reported GMP observations for ${esc(name)}"><polyline points="${points}" /></svg>`;
 }
 
+function formatConsensusMeta(ipo) {
+  const range = ipo?.gmpRange;
+  if (!range || !Number.isFinite(Number(range.count)) || range.count < 2) return null;
+  const min = safeNum(range.min, 0);
+  const max = safeNum(range.max, 0);
+  const spreadPct = Number.isFinite(Number(range.spreadPct)) ? safeNum(range.spreadPct, 0) : 0;
+  const isWide = spreadPct >= 3.5 && (max - min) >= 3;
+  const rangeText = min === max
+    ? `${formatGmpValue(min)} agreed`
+    : `${formatGmpValue(min)}–${formatGmpValue(max)}`;
+  return {
+    count: range.count,
+    text: `${range.count} src · ${rangeText}`,
+    isWide,
+  };
+}
+
+function renderSpreadChip(consensus) {
+  return consensus?.isWide ? '<span class="spread-chip" title="Sources disagree noticeably">Wide spread</span>' : '';
+}
+
+function renderGmpSourcesSection(ipo, upperPrice, medianGmp) {
+  const sources = Array.isArray(ipo?.gmpSources) ? ipo.gmpSources.filter(s => s && Number.isFinite(Number(s.gmp))) : [];
+  if (!sources.length) return '';
+  const consensus = formatConsensusMeta(ipo);
+  return `
+    <h3 class="section-title">GMP Across Sources${consensus ? ` <span class="hint">(${esc(consensus.text)})</span>` : ''}${renderSpreadChip(consensus)}</h3>
+    <div class="source-grid">
+      ${sources.map(src => {
+        const val = safeNum(src.gmp, 0);
+        const pct = computeGmpPct(val, upperPrice);
+        const delta = medianGmp !== null ? Number((val - medianGmp).toFixed(2)) : null;
+        const deltaText = delta === null ? ''
+          : delta === 0 ? 'At median'
+            : `${delta > 0 ? '+' : '−'}₹${Math.abs(delta)} vs med`;
+        return `
+          <div class="source-card">
+            <div class="source-card-name">${esc(src.label || src.source)}</div>
+            <div class="source-card-val ${gmpToneClass(val)}">
+              ${esc(formatGmpValue(val))}${pct !== null ? ` <small>(${esc(formatPct(pct))})</small>` : ''}
+              ${deltaText ? `<span class="source-card-delta">${esc(deltaText)}</span>` : ''}
+            </div>
+          </div>`;
+      }).join('')}
+    </div>`;
+}
+
 function enrichIpo(ipo, todayIst) {
   const lowerPrice = safeNum(ipo.lowerPrice, 0);
   const upperPrice = safeNum(ipo.upperPrice, 0);
@@ -279,6 +327,7 @@ function enrichIpo(ipo, todayIst) {
   const hasGmp = ipo.gmp !== null && ipo.gmp !== undefined && Number.isFinite(Number(ipo.gmp));
   const gmpVal = hasGmp ? safeNum(ipo.gmp, 0) : null;
   const gmpPct = hasGmp ? computeGmpPct(gmpVal, upperPrice, ipo.gmpPct) : null;
+  const consensus = hasGmp ? formatConsensusMeta(ipo) : null;
   const estList = hasGmp && upperPrice > 0 ? INR_PRECISE.format(upperPrice + gmpVal) : '—';
   const listingPrice = ipo.listingPrice !== null && ipo.listingPrice !== undefined && Number.isFinite(Number(ipo.listingPrice)) && Number(ipo.listingPrice) > 0
     ? safeNum(ipo.listingPrice, null) : null;
@@ -308,6 +357,7 @@ function enrichIpo(ipo, todayIst) {
     hasGmp,
     gmpVal,
     gmpPct,
+    consensus,
     estList,
     listingPrice,
     currentPrice,
@@ -326,7 +376,7 @@ function enrichIpo(ipo, todayIst) {
 }
 
 function renderListedCard(row) {
-  const { ipo, upperPrice, gmpVal, gmpPct, listingPrice, currentPrice, listingGainPct, currentReturnPct, sinceListingPct, totalSub, stageMeta, priceTime, obsCount } = row;
+  const { ipo, upperPrice, gmpVal, gmpPct, consensus, listingPrice, currentPrice, listingGainPct, currentReturnPct, sinceListingPct, totalSub, stageMeta, priceTime, obsCount } = row;
   const isSme = ipo.board === 'SME';
   const badgeVal = currentPrice !== null ? currentPrice : listingPrice;
   const badgePct = currentReturnPct !== null ? currentReturnPct : listingGainPct;
@@ -336,7 +386,8 @@ function renderListedCard(row) {
   const gmpClass = gmpToneClass(gmpVal);
   const sinceClass = gmpToneClass(sinceListingPct);
   const trendSub = [
-    obsCount > 0 ? `${obsCount} GMP obs` : '',
+    consensus ? consensus.text : '',
+    obsCount > 0 ? `${obsCount} obs` : '',
     priceTime ? `Quote ${priceTime}` : '',
   ].filter(Boolean).join(' · ');
 
@@ -375,7 +426,7 @@ function renderListedCard(row) {
 
       <div class="card-trend">
         <div class="trend-meta">
-          <span class="metric-label">${obsCount > 0 ? 'GMP trend' : 'Price snapshot'}</span>
+          <span class="metric-label">${consensus ? 'GMP consensus' : obsCount > 0 ? 'GMP trend' : 'Price snapshot'}${renderSpreadChip(consensus)}</span>
           ${trendSub ? `<span class="source-time">${esc(trendSub)}</span>` : ''}
         </div>
         ${obsCount > 0 ? renderSparklineSvg(ipo.gmpHistory, ipo.name, gmpVal) : '<span class="sparkline-empty">Archived</span>'}
@@ -385,7 +436,7 @@ function renderListedCard(row) {
 
 function renderCard(row) {
   if (row.stage === 'Listed') return renderListedCard(row);
-  const { ipo, lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, estList, totalSub, minAppProfit, stage, stageMeta, sourceTime, obsCount } = row;
+  const { ipo, lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, consensus, estList, totalSub, minAppProfit, stage, stageMeta, sourceTime, obsCount } = row;
   const gmpClass = gmpToneClass(gmpVal);
   const profitClass = minAppProfit === null ? 'muted-val' : minAppProfit < 0 ? 'neg' : minAppProfit > 0 ? 'pos' : '';
   const profitLabel = minLots > 1 ? `Profit (${minLots}L min)` : 'Profit / Lot';
@@ -397,6 +448,7 @@ function renderCard(row) {
       ? `Lists: ${formatShortDate(ipo.listingDate)}`
       : '';
   const trendSub = [
+    consensus ? consensus.text : '',
     obsCount > 0 ? `${obsCount} obs` : '',
     sourceTime || '',
   ].filter(Boolean).join(' · ');
@@ -436,7 +488,7 @@ function renderCard(row) {
 
       <div class="card-trend">
         <div class="trend-meta">
-          <span class="metric-label">GMP trend</span>
+          <span class="metric-label">${consensus ? 'GMP consensus' : 'GMP trend'}${renderSpreadChip(consensus)}</span>
           ${trendSub ? `<span class="source-time">${esc(trendSub)}</span>` : ''}
         </div>
         ${renderSparklineSvg(ipo.gmpHistory, ipo.name, gmpVal)}
@@ -479,6 +531,7 @@ function renderListedTable(rows) {
                   <td class="${gmpToneClass(gmpVal)}">
                     <strong>${esc(formatGmpValue(gmpVal))}</strong>
                     ${gmpPct !== null ? `<span class="table-sub">${esc(formatPct(gmpPct))}</span>` : ''}
+                    ${row.consensus ? `<span class="table-sub">${esc(row.consensus.text)}${renderSpreadChip(row.consensus)}</span>` : ''}
                   </td>
                   <td class="${gmpToneClass(listingGainPct)}">
                     <strong>${listingPrice === null ? '—' : esc(INR_PRECISE.format(listingPrice))}</strong>
@@ -538,7 +591,7 @@ function renderTable(rows, stage) {
                   <td>${lotSize > 0 ? `${NUM.format(lotSize)}${minLots > 1 ? `<span class="table-sub">min ${minLots} lots</span>` : ''}` : '—'}</td>
                   <td class="${gmpClass}">
                     <strong>${esc(formatGmpValue(gmpVal))}</strong>${gmpPct !== null ? ` <small>(${esc(formatPct(gmpPct))})</small>` : ''}
-                    ${sourceTime ? `<span class="source-time">${esc(sourceTime)}</span>` : ''}
+                    ${row.consensus ? `<span class="source-time">${esc(row.consensus.text)}${renderSpreadChip(row.consensus)}</span>` : sourceTime ? `<span class="source-time">${esc(sourceTime)}</span>` : ''}
                   </td>
                   <td>${totalSub === null ? '—' : esc(formatSub(totalSub))}</td>
                   <td>${esc(estList)}</td>
@@ -602,7 +655,8 @@ function updateSummary(todayIst) {
   } else {
     heroTitle.textContent = 'Live IPO GMP Dashboard';
     if (state.ipos.length) {
-      heroSummary.textContent = `Tracking ${counts.total} ${scope} IPO${counts.total === 1 ? '' : 's'} — ${counts.Open} open for bidding right now.`;
+      const srcNote = state.activeGmpSources.length > 1 ? ` across ${state.activeGmpSources.length} GMP sources` : '';
+      heroSummary.textContent = `Tracking ${counts.total} ${scope} IPO${counts.total === 1 ? '' : 's'}${srcNote} — ${counts.Open} open for bidding right now.`;
     }
   }
 
@@ -800,6 +854,7 @@ function renderDetailContent(ipo) {
     </div>
 
     <div class="detail-stats">${statTiles}</div>
+    ${renderGmpSourcesSection(ipo, upperPrice, gmpVal)}
 
     <div class="detail-dates">
       <span>Price Band: <strong>${esc(formatPriceBand(lowerPrice, upperPrice))}</strong></span>
@@ -906,6 +961,7 @@ async function loadLiveFeed() {
 
   state.ipos = Array.isArray(payload.ipos) ? payload.ipos : [];
   const meta = payload.meta || {};
+  state.activeGmpSources = Array.isArray(meta.gmpSources) ? meta.gmpSources : [];
   statusEl.textContent = `${isLive ? 'Live' : 'Fallback'}: ${meta.lastUpdatedIst || 'Unknown'}`;
   if (!isLive) {
     showBanner('warn', `Live Worker data unavailable (${liveError?.message || 'unknown error'}); showing bundled fallback snapshot.`);

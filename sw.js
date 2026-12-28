@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ipo-desk-v9';
+const CACHE_NAME = 'ipo-desk-v10';
 const SHELL_ASSETS = [
   './',
   './index.html',

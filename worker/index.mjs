@@ -1,8 +1,17 @@
 import { parseAlphaveIpoHub, parseAlphaveIpoListing } from './alphave-parser.mjs';
+import {
+  IPOMASTER_GMP_URL,
+  THEIPOLIST_GMP_URL,
+  buildGmpConsensus,
+  normalizeIpoMatchKey,
+  parseIpoMasterGmp,
+  parseTheIpoListGmp,
+} from './multi-source-gmp.mjs';
 
 export const SOURCE_URL = 'https://alphave.in/ipo';
 export const SNAPSHOT_KEY = 'ipo_snapshot_v1';
 const MAX_SOURCE_BYTES = 1_500_000;
+const MAX_SUPPLEMENT_BYTES = 600_000;
 const SNAPSHOT_TTL_SECONDS = 14 * 24 * 60 * 60;
 const RETAIN_LISTED_DAYS = 30;
 const RETAIN_CLOSED_DAYS = 35;
@@ -99,7 +108,19 @@ function mergeHistory(previous, current) {
   return history.sort((a, b) => String(a.at || a.date).localeCompare(String(b.at || b.date))).slice(-120);
 }
 
-export function buildSnapshot(parsed, previousValue, checkedAt = new Date()) {
+function indexSupplementEntries(supplements) {
+  const byKey = new Map();
+  for (const list of Array.isArray(supplements) ? supplements : []) {
+    for (const entry of Array.isArray(list) ? list : []) {
+      if (!entry || !entry.matchKey || typeof entry.gmp !== 'number' || !Number.isFinite(entry.gmp)) continue;
+      if (!byKey.has(entry.matchKey)) byKey.set(entry.matchKey, []);
+      byKey.get(entry.matchKey).push(entry);
+    }
+  }
+  return byKey;
+}
+
+export function buildSnapshot(parsed, previousValue, checkedAt = new Date(), supplements = null) {
   const previous = normalizePrevious(previousValue);
   const previousIpos = Array.isArray(previous?.ipos)
     ? previous.ipos.filter(ipo => ipo && typeof ipo === 'object' && !Array.isArray(ipo) && typeof ipo.id === 'string')
@@ -107,6 +128,11 @@ export function buildSnapshot(parsed, previousValue, checkedAt = new Date()) {
   const previousById = new Map(previousIpos.map(ipo => [ipo.id, ipo]));
   const currentIds = new Set();
   const todayIso = getIstDateIso(checkedAt);
+  const supplementByKey = indexSupplementEntries(supplements?.entries);
+  const warnings = Array.isArray(supplements?.warnings) ? supplements.warnings.slice(0, 5) : [];
+  const activeGmpSources = Array.isArray(supplements?.activeSources)
+    ? ['alphave', ...supplements.activeSources]
+    : ['alphave'];
 
   const ipos = parsed.ipos.map(current => {
     currentIds.add(current.id);
@@ -122,11 +148,38 @@ export function buildSnapshot(parsed, previousValue, checkedAt = new Date()) {
       && sourceAtMs <= checkedAt.getTime()
       && (!Number.isFinite(oldAtMs) || sourceAtMs >= oldAtMs);
     const canSeedUntimed = hasCurrentGmp && !sourceAt && (old?.gmp === null || old?.gmp === undefined);
-    const gmp = !hasCurrentGmp ? old?.gmp ?? null
+    const primaryGmp = !hasCurrentGmp ? old?.gmp ?? null
       : currentIsFresh || canSeedUntimed ? current.gmp : old?.gmp ?? null;
-    const gmpUpdatedAt = currentIsFresh ? sourceAt : oldAt || null;
-    const gmpSource = currentIsFresh || canSeedUntimed ? current.gmpSource : old?.gmpSource || current.gmpSource;
+    const primaryUpdatedAt = currentIsFresh ? sourceAt : oldAt || null;
+    const primarySource = currentIsFresh || canSeedUntimed ? current.gmpSource : old?.gmpSource || current.gmpSource;
     const upperPrice = current.upperPrice || old?.upperPrice || 0;
+
+    const matchKey = normalizeIpoMatchKey(current.id) || normalizeIpoMatchKey(current.name);
+    const extraObs = (supplementByKey.get(matchKey) || []).map(entry => ({
+      source: entry.source,
+      gmp: entry.gmp,
+      updatedAt: null,
+    }));
+
+    let gmp = primaryGmp;
+    let gmpSource = primarySource;
+    let gmpUpdatedAt = primaryUpdatedAt;
+    let gmpSources = old?.gmpSources;
+    let gmpRange = old?.gmpRange;
+    if (extraObs.length > 0 || (Array.isArray(supplements?.entries) && supplements.entries.length > 0)) {
+      const obs = [];
+      if (primaryGmp !== null && primaryGmp !== undefined && Number.isFinite(Number(primaryGmp))) {
+        obs.push({ source: 'alphave', gmp: Number(primaryGmp), updatedAt: primaryUpdatedAt });
+      }
+      obs.push(...extraObs);
+      const consensus = buildGmpConsensus(obs, upperPrice);
+      gmp = consensus.gmp;
+      gmpSource = consensus.gmpSource;
+      gmpSources = consensus.gmpSources;
+      gmpRange = consensus.gmpRange;
+      gmpUpdatedAt = primaryUpdatedAt || consensus.gmpUpdatedAt || null;
+    }
+
     const keepPriorMultiLot = !current.minLots
       && Number.isInteger(old?.minLots) && old.minLots > 1
       && old.lotSize > 0 && current.lotSize === old.lotSize * old.minLots;
@@ -137,7 +190,7 @@ export function buildSnapshot(parsed, previousValue, checkedAt = new Date()) {
     const priceUpdatedAt = current.currentPrice !== null && current.currentPrice !== undefined
       ? current.priceUpdatedAt || null
       : old?.priceUpdatedAt || null;
-    const historyInput = { ...current, gmp, gmpUpdatedAt };
+    const historyInput = { ...current, gmp, gmpUpdatedAt: primaryUpdatedAt };
     return {
       ...old,
       ...current,
@@ -148,6 +201,8 @@ export function buildSnapshot(parsed, previousValue, checkedAt = new Date()) {
       gmpPct: computeGmpPct(gmp, upperPrice),
       gmpUpdatedAt,
       gmpSource,
+      ...(Array.isArray(gmpSources) ? { gmpSources } : {}),
+      ...(gmpRange ? { gmpRange } : {}),
       listingPrice,
       currentPrice,
       priceUpdatedAt,
@@ -176,19 +231,20 @@ export function buildSnapshot(parsed, previousValue, checkedAt = new Date()) {
       lastUpdatedIst: formatIst(checkedAt),
       source: 'alphave',
       sourceUrl: SOURCE_URL,
-      warnings: [],
+      gmpSources: activeGmpSources,
+      warnings,
     },
     ipos: [...ipos, ...retained],
   };
 }
 
-async function readHtmlBounded(response) {
+async function readHtmlBounded(response, maxBytes = MAX_SOURCE_BYTES) {
   const contentLength = Number(response.headers?.get('content-length') || 0);
-  if (contentLength > MAX_SOURCE_BYTES) throw new Error('Alphave response exceeded the size limit');
+  if (contentLength > maxBytes) throw new Error('Source response exceeded the size limit');
   if (!response.body?.getReader) {
     const html = await response.text();
-    if (new TextEncoder().encode(html).byteLength > MAX_SOURCE_BYTES) {
-      throw new Error('Alphave response exceeded the size limit');
+    if (new TextEncoder().encode(html).byteLength > maxBytes) {
+      throw new Error('Source response exceeded the size limit');
     }
     return html;
   }
@@ -201,9 +257,9 @@ async function readHtmlBounded(response) {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_SOURCE_BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
-        throw new Error('Alphave response exceeded the size limit');
+        throw new Error('Source response exceeded the size limit');
       }
       chunks.push(value);
     }
@@ -220,6 +276,19 @@ async function readHtmlBounded(response) {
   return new TextDecoder().decode(bytes);
 }
 
+async function fetchSupplementSource(fetchImpl, { name, url, parser }) {
+  const response = await fetchImpl(url, {
+    headers: {
+      'Accept': 'text/html,application/xhtml+xml',
+      'User-Agent': 'IPODeskPersonalTracker/1.0',
+    },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok) throw new Error(`${name} returned HTTP ${response.status}`);
+  const html = await readHtmlBounded(response, MAX_SUPPLEMENT_BYTES);
+  return { name, entries: parser(html) };
+}
+
 export async function refreshIpoData(env, fetchImpl = fetch, checkedAt = new Date()) {
   if (!env?.IPO_DATA || typeof env.IPO_DATA.get !== 'function' || typeof env.IPO_DATA.put !== 'function') {
     throw new Error('Missing Cloudflare KV binding IPO_DATA');
@@ -227,7 +296,7 @@ export async function refreshIpoData(env, fetchImpl = fetch, checkedAt = new Dat
   const response = await fetchImpl(SOURCE_URL, {
     headers: {
       'Accept': 'text/html,application/xhtml+xml',
-      'User-Agent': 'IPODeskPersonalTracker/1.0 (+https://alphave.in/ipo/gmp)',
+      'User-Agent': 'IPODeskPersonalTracker/1.0 (+https://alphave.in/ipo)',
     },
     signal: AbortSignal.timeout(12_000),
   });
@@ -239,11 +308,32 @@ export async function refreshIpoData(env, fetchImpl = fetch, checkedAt = new Dat
   } catch {
     parsed = parseAlphaveIpoListing(html, checkedAt);
   }
+
+  const supplementSpecs = [
+    { name: 'ipomaster', url: IPOMASTER_GMP_URL, parser: parseIpoMasterGmp },
+    { name: 'theipolist', url: THEIPOLIST_GMP_URL, parser: parseTheIpoListGmp },
+  ];
+  const supplementResults = await Promise.allSettled(
+    supplementSpecs.map(spec => fetchSupplementSource(fetchImpl, spec))
+  );
+  const entries = [];
+  const activeSources = [];
+  const warnings = [];
+  supplementResults.forEach((result, idx) => {
+    const name = supplementSpecs[idx].name;
+    if (result.status === 'fulfilled') {
+      entries.push(result.value.entries);
+      activeSources.push(name);
+    } else {
+      warnings.push(`Cross-check source ${name} unavailable`);
+    }
+  });
+
   const previous = await env.IPO_DATA.get(SNAPSHOT_KEY);
-  const snapshot = buildSnapshot(parsed, previous, checkedAt);
+  const snapshot = buildSnapshot(parsed, previous, checkedAt, { entries, activeSources, warnings });
   await env.IPO_DATA.put(SNAPSHOT_KEY, JSON.stringify(snapshot), {
     expirationTtl: SNAPSHOT_TTL_SECONDS,
-    metadata: { source: 'alphave', updatedAt: checkedAt.toISOString() },
+    metadata: { source: 'alphave', gmpSources: snapshot.meta.gmpSources.join(','), updatedAt: checkedAt.toISOString() },
   });
   return snapshot;
 }

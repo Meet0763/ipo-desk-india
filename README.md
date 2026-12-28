@@ -2,7 +2,7 @@
 
 Zero-dependency Indian Mainboard & SME IPO tracker PWA powered by **Cloudflare Pages**, **Pages Functions**, **Workers KV**, and a scheduled **Cloudflare Worker**.
 
-A Cron Worker (`ipo-desk-live-refresh`) refreshes the snapshot from Alphave's public IPO table every 15 minutes and stores it in KV (`IPO_DATA`). A same-origin Pages Function (`/api/ipos`) validates and serves that snapshot to the frontend with `no-store` caching.
+A Cron Worker (`ipo-desk-live-refresh`) refreshes the snapshot every 15 minutes from Alphave's public IPO hub and cross-checks unofficial GMP across **3 independent public sources** (`Alphave`, `IPOMaster`, `TheIPOList`), storing median GMP, range, and per-source quotes in KV (`IPO_DATA`). A same-origin Pages Function (`/api/ipos`) validates and serves that snapshot to the frontend with `no-store` caching.
 
 ## Features
 

@@ -24,6 +24,7 @@ function isValidSnapshot(snapshot) {
       || (typeof ipo.listingPrice === 'number' && Number.isFinite(ipo.listingPrice)))
     && (ipo.currentPrice === undefined || ipo.currentPrice === null
       || (typeof ipo.currentPrice === 'number' && Number.isFinite(ipo.currentPrice)))
+    && (ipo.gmpSources === undefined || Array.isArray(ipo.gmpSources))
     && Array.isArray(ipo.gmpHistory));
 }
 
