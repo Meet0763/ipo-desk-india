@@ -1,11 +1,127 @@
 {
   "meta": {
-    "lastUpdatedIso": "2026-12-26T10:12:10.306Z",
-    "lastUpdatedIst": "26 Dec 2026, 3:42 pm IST",
+    "lastUpdatedIso": "2026-12-28T07:48:08.931Z",
+    "lastUpdatedIst": "28 Dec 2026, 1:18 pm IST",
     "source": "ipoalerts-free",
     "warnings": []
   },
   "ipos": [
+    {
+      "id": "transline",
+      "name": "Transline Technologies Limited",
+      "symbol": "TRANSLINE",
+      "board": "Mainboard",
+      "status": "Open",
+      "openDate": "2026-12-28",
+      "closeDate": "2026-12-30",
+      "allotmentDate": "",
+      "listingDate": "2027-01-04",
+      "lowerPrice": 252,
+      "upperPrice": 265,
+      "lotSize": 56,
+      "issueSizeCr": 429,
+      "subscription": {
+        "qib": 0,
+        "nii": 0,
+        "bNii": 0,
+        "sNii": 0,
+        "retail": 0,
+        "total": 0.634975141277831
+      },
+      "gmp": null,
+      "gmpSource": "unavailable",
+      "gmpPct": null,
+      "gmpHistory": [],
+      "lastAlertedDate": null,
+      "lastAlertedGmpPct": null
+    },
+    {
+      "id": "conceptia",
+      "name": "Conceptia Technologies Limited",
+      "symbol": "CONCEPTIA",
+      "board": "SME",
+      "status": "Open",
+      "openDate": "2026-12-28",
+      "closeDate": "2026-12-30",
+      "allotmentDate": "",
+      "listingDate": "2027-01-04",
+      "lowerPrice": 77,
+      "upperPrice": 81,
+      "lotSize": 1600,
+      "issueSizeCr": 22,
+      "subscription": {
+        "qib": 0,
+        "nii": 0,
+        "bNii": 0,
+        "sNii": 0,
+        "retail": 0,
+        "total": 13.74
+      },
+      "gmp": null,
+      "gmpSource": "unavailable",
+      "gmpPct": null,
+      "gmpHistory": [],
+      "lastAlertedDate": null,
+      "lastAlertedGmpPct": null
+    },
+    {
+      "id": "sfil",
+      "name": "Shriram Food Industry Limited",
+      "symbol": "SFIL",
+      "board": "Mainboard",
+      "status": "Open",
+      "openDate": "2026-12-28",
+      "closeDate": "2026-12-30",
+      "allotmentDate": "",
+      "listingDate": "2027-01-04",
+      "lowerPrice": 52,
+      "upperPrice": 57,
+      "lotSize": 260,
+      "issueSizeCr": 150,
+      "subscription": {
+        "qib": 0,
+        "nii": 0,
+        "bNii": 0,
+        "sNii": 0,
+        "retail": 0,
+        "total": 1.036730303030303
+      },
+      "gmp": null,
+      "gmpSource": "unavailable",
+      "gmpPct": null,
+      "gmpHistory": [],
+      "lastAlertedDate": null,
+      "lastAlertedGmpPct": null
+    },
+    {
+      "id": "oswalcable",
+      "name": "Oswal Cables Limited",
+      "symbol": "OSWALCABLE",
+      "board": "Mainboard",
+      "status": "Open",
+      "openDate": "2026-12-28",
+      "closeDate": "2026-12-30",
+      "allotmentDate": "",
+      "listingDate": "2027-01-04",
+      "lowerPrice": 100,
+      "upperPrice": 106,
+      "lotSize": 141,
+      "issueSizeCr": 435,
+      "subscription": {
+        "qib": 0,
+        "nii": 0,
+        "bNii": 0,
+        "sNii": 0,
+        "retail": 0,
+        "total": 0.1299523717496959
+      },
+      "gmp": null,
+      "gmpSource": "unavailable",
+      "gmpPct": null,
+      "gmpHistory": [],
+      "lastAlertedDate": null,
+      "lastAlertedGmpPct": null
+    },
     {
       "id": "oswal-cables",
       "name": "Oswal Cables Limited",
@@ -76,6 +192,10 @@
         {
           "date": "2026-12-26",
           "gmp": 0
+        },
+        {
+          "date": "2026-12-28",
+          "gmp": 0
         }
       ],
       "lastAlertedDate": null,
@@ -142,6 +262,10 @@
         {
           "date": "2026-12-26",
           "gmp": 4
+        },
+        {
+          "date": "2026-12-28",
+          "gmp": 4
         }
       ],
       "lastAlertedDate": null,
@@ -192,6 +316,10 @@
         {
           "date": "2026-12-26",
           "gmp": 10
+        },
+        {
+          "date": "2026-12-28",
+          "gmp": 10
         }
       ],
       "lastAlertedDate": null,
@@ -241,6 +369,10 @@
         },
         {
           "date": "2026-12-26",
+          "gmp": 1
+        },
+        {
+          "date": "2026-12-28",
           "gmp": 1
         }
       ],
