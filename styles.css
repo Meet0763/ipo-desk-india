@@ -417,6 +417,10 @@ select:focus-visible {
 .stage-listed .stage-header { background: var(--slate-soft); border-color: var(--slate-border); }
 .stage-listed .stage-header h2, .stage-listed .stage-count { color: #cbd5e1; }
 .stage-listed .stage-count { background: rgba(148, 163, 184, 0.14); }
+.stage-header { flex-wrap: wrap; }
+.stage-stats { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.inline-pct { font-size: 0.72rem; font-weight: 600; margin-left: 3px; }
+.kv-v.small-stack { line-height: 1.25; }
 
 /* Cards Grid */
 .grid {
@@ -755,7 +759,7 @@ input, select {
 
 .detail-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
   margin-bottom: 18px;
 }

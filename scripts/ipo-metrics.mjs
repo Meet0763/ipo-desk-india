@@ -4,7 +4,7 @@ export const STAGE_META = {
   Open: { label: 'Open for Bidding', shortLabel: 'Open', css: 'open' },
   Upcoming: { label: 'Upcoming IPOs', shortLabel: 'Upcoming', css: 'upcoming' },
   Pending: { label: 'Allotment Pending', shortLabel: 'Pending', css: 'pending' },
-  Listed: { label: 'Recently Listed', shortLabel: 'Listed', css: 'listed' },
+  Listed: { label: 'Recently Listed (Past 30 Days)', shortLabel: 'Listed', css: 'listed' },
 };
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -30,6 +30,16 @@ export function computeGmpPct(gmp, upperPrice, explicitPct = null) {
   const upper = Number(upperPrice);
   if (!Number.isFinite(upper) || upper <= 0) return null;
   return Number(((premium / upper) * 100).toFixed(2));
+}
+
+export function computeReturnPct(price, basePrice) {
+  if (price === null || price === undefined || price === '' || basePrice === null || basePrice === undefined || basePrice === '') {
+    return null;
+  }
+  const current = Number(price);
+  const base = Number(basePrice);
+  if (!Number.isFinite(current) || !Number.isFinite(base) || base <= 0) return null;
+  return Number((((current - base) / base) * 100).toFixed(2));
 }
 
 export function sparklinePoints(history, width = 88, height = 24) {
@@ -138,6 +148,26 @@ export function sortIposForStage(items, stage, sortBy = 'default') {
     return list.sort((a, b) => {
       const av = profitPerLot(a.gmp, a.lotSize);
       const bv = profitPerLot(b.gmp, b.lotSize);
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return bv - av;
+    });
+  }
+  if (sortBy === 'listingGain') {
+    return list.sort((a, b) => {
+      const av = computeReturnPct(a.listingPrice, a.upperPrice);
+      const bv = computeReturnPct(b.listingPrice, b.upperPrice);
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return bv - av;
+    });
+  }
+  if (sortBy === 'currentReturn') {
+    return list.sort((a, b) => {
+      const av = computeReturnPct(a.currentPrice, a.upperPrice);
+      const bv = computeReturnPct(b.currentPrice, b.upperPrice);
       if (av === null && bv === null) return 0;
       if (av === null) return 1;
       if (bv === null) return -1;

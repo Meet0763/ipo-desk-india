@@ -1,12 +1,12 @@
-import { parseAlphaveIpoListing } from './alphave-parser.mjs';
+import { parseAlphaveIpoHub, parseAlphaveIpoListing } from './alphave-parser.mjs';
 
-export const SOURCE_URL = 'https://alphave.in/ipo/gmp';
+export const SOURCE_URL = 'https://alphave.in/ipo';
 export const SNAPSHOT_KEY = 'ipo_snapshot_v1';
 const MAX_SOURCE_BYTES = 1_500_000;
 const SNAPSHOT_TTL_SECONDS = 14 * 24 * 60 * 60;
 const RETAIN_LISTED_DAYS = 30;
 const RETAIN_CLOSED_DAYS = 35;
-const MAX_RETAINED_IPOS = 40;
+const MAX_RETAINED_IPOS = 80;
 
 function formatIst(date) {
   return new Intl.DateTimeFormat('en-IN', {
@@ -127,15 +127,30 @@ export function buildSnapshot(parsed, previousValue, checkedAt = new Date()) {
     const gmpUpdatedAt = currentIsFresh ? sourceAt : oldAt || null;
     const gmpSource = currentIsFresh || canSeedUntimed ? current.gmpSource : old?.gmpSource || current.gmpSource;
     const upperPrice = current.upperPrice || old?.upperPrice || 0;
+    const keepPriorMultiLot = !current.minLots
+      && Number.isInteger(old?.minLots) && old.minLots > 1
+      && old.lotSize > 0 && current.lotSize === old.lotSize * old.minLots;
+    const lotSize = keepPriorMultiLot ? old.lotSize : current.lotSize;
+    const minLots = keepPriorMultiLot ? old.minLots : current.minLots;
+    const listingPrice = current.listingPrice ?? old?.listingPrice ?? null;
+    const currentPrice = current.currentPrice ?? old?.currentPrice ?? null;
+    const priceUpdatedAt = current.currentPrice !== null && current.currentPrice !== undefined
+      ? current.priceUpdatedAt || null
+      : old?.priceUpdatedAt || null;
     const historyInput = { ...current, gmp, gmpUpdatedAt };
     return {
       ...old,
       ...current,
       allotmentDate: current.allotmentDate || old?.allotmentDate || '',
+      lotSize,
+      ...(minLots > 1 ? { minLots } : {}),
       gmp,
       gmpPct: computeGmpPct(gmp, upperPrice),
       gmpUpdatedAt,
       gmpSource,
+      listingPrice,
+      currentPrice,
+      priceUpdatedAt,
       gmpHistory: mergeHistory(old, historyInput),
     };
   });
@@ -217,7 +232,13 @@ export async function refreshIpoData(env, fetchImpl = fetch, checkedAt = new Dat
     signal: AbortSignal.timeout(12_000),
   });
   if (!response.ok) throw new Error(`Alphave returned HTTP ${response.status}`);
-  const parsed = parseAlphaveIpoListing(await readHtmlBounded(response), checkedAt);
+  const html = await readHtmlBounded(response);
+  let parsed;
+  try {
+    parsed = parseAlphaveIpoHub(html, checkedAt);
+  } catch {
+    parsed = parseAlphaveIpoListing(html, checkedAt);
+  }
   const previous = await env.IPO_DATA.get(SNAPSHOT_KEY);
   const snapshot = buildSnapshot(parsed, previous, checkedAt);
   await env.IPO_DATA.put(SNAPSHOT_KEY, JSON.stringify(snapshot), {

@@ -236,3 +236,198 @@ export function parseAlphaveIpoListing(html, now = new Date()) {
   if (!ipos.length) throw new Error('IPO table contained no usable IPO rows');
   return { source: 'alphave', ipos };
 }
+
+const MAX_LISTED_DAYS = 30;
+const MAX_LISTED_ITEMS = 60;
+
+function daysBetweenIso(fromIso, toIso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fromIso || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(toIso || ''))) {
+    return null;
+  }
+  return Math.floor((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 86_400_000);
+}
+
+function normalizeIsoTimestamp(value, now) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const raw = value.trim();
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw}Z` : raw;
+  const ms = Date.parse(normalized);
+  if (!Number.isFinite(ms) || ms > now.getTime()) return null;
+  return new Date(ms).toISOString();
+}
+
+function finiteOrNull(value, { positiveOnly = false, decimals = null } = {}) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  if (positiveOnly && n <= 0) return null;
+  return decimals === null ? n : Number(n.toFixed(decimals));
+}
+
+function extractMultiLotInfoById(html) {
+  const map = new Map();
+  const tableStart = html.search(/<table\b/i);
+  if (tableStart < 0) return map;
+  const tableEnd = html.toLowerCase().indexOf('</table>', tableStart);
+  if (tableEnd < 0) return map;
+  const tableHtml = html.slice(tableStart, tableEnd + 8);
+  const rows = tableHtml.match(/<tr\b[\s\S]*?<\/tr>/gi) || [];
+  for (const row of rows) {
+    const idMatch = row.match(/href="\/ipo\/([^"/?#]+)"/i);
+    if (!idMatch) continue;
+    const multiMatch = row.match(/([\d,]+)\s*sh(?:ares?)?\s*(?:·|&middot;|&#183;|•)\s*(\d+)\s*lots?\b/i);
+    if (!multiMatch) continue;
+    const totalShares = Number(multiMatch[1].replace(/,/g, ''));
+    const minLots = Number(multiMatch[2]);
+    if (Number.isInteger(minLots) && minLots > 1 && totalShares > 0 && totalShares % minLots === 0) {
+      map.set(idMatch[1], { lotSize: totalShares / minLots, minLots });
+    }
+  }
+  return map;
+}
+
+function findJsonArrayEnd(text, startIdx) {
+  const quotesIdx = text.indexOf('],"quotes":', startIdx);
+  if (quotesIdx > startIdx) return quotesIdx + 1;
+
+  let depth = 0;
+  let inString = false;
+  for (let i = startIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === '[') {
+      depth++;
+    } else if (ch === ']') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+function extractRscIpoPayload(html) {
+  const marker = 'self.__next_f.push([1,"';
+  let pos = 0;
+  while ((pos = html.indexOf(marker, pos)) >= 0) {
+    const endTag = html.indexOf('])</script>', pos);
+    if (endTag < 0) break;
+    const rawChunk = html.slice(pos + marker.length, endTag - 1);
+    if (rawChunk.includes('listingPrice') && rawChunk.includes('\\"slug\\"')) {
+      const unescaped = JSON.parse(`"${rawChunk}"`);
+      const arrStart = unescaped.indexOf('[{"slug":');
+      if (arrStart < 0) {
+        pos = endTag + 1;
+        continue;
+      }
+      const arrEnd = findJsonArrayEnd(unescaped, arrStart);
+      if (arrEnd <= arrStart) throw new Error('Alphave IPO JSON array boundary not found');
+      const items = JSON.parse(unescaped.slice(arrStart, arrEnd));
+      if (!Array.isArray(items)) throw new Error('Alphave IPO JSON payload is not an array');
+      const tail = unescaped.slice(arrEnd, arrEnd + 200);
+      const quoteTime = tail.match(/"quotes"\s*:\s*\{\s*"at"\s*:\s*"([^"]+)"/)?.[1] || null;
+      return { items, quoteTime };
+    }
+    pos = endTag + 1;
+  }
+  throw new Error('Alphave IPO hub JSON payload not found');
+}
+
+function mapHubIpo(item, multiLotMap, priceUpdatedAt, now) {
+  if (!item || typeof item !== 'object') return null;
+  const id = typeof item.slug === 'string' && item.slug.trim() ? item.slug.trim() : slugify(item.name);
+  const name = typeof item.name === 'string' ? item.name.trim().slice(0, 120) : '';
+  if (!id || !name) return null;
+
+  const board = String(item.type || '').toLowerCase() === 'sme' ? 'SME' : 'Mainboard';
+  const rawStatus = String(item.status || '').toLowerCase();
+  const status = rawStatus === 'open' ? 'Open' : rawStatus === 'upcoming' ? 'Upcoming' : 'Closed';
+  const openDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.openDate || '')) ? item.openDate : '';
+  const closeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.closeDate || '')) ? item.closeDate : '';
+  const listingDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.listingDate || '')) ? item.listingDate : '';
+  const lowerPrice = finiteOrNull(item.priceLow, { positiveOnly: true, decimals: 2 }) ?? 0;
+  const upperPrice = finiteOrNull(item.priceHigh, { positiveOnly: true, decimals: 2 }) ?? lowerPrice;
+  const issueSizeCr = finiteOrNull(item.issueSizeCr, { positiveOnly: true, decimals: 2 }) ?? 0;
+
+  let lotSize = finiteOrNull(item.lotSize, { positiveOnly: true, decimals: 0 }) ?? 0;
+  let minLots = 1;
+  const multi = multiLotMap.get(id);
+  if (multi) {
+    lotSize = multi.lotSize;
+    minLots = multi.minLots;
+  }
+
+  const sub = item.subscription && typeof item.subscription === 'object' ? item.subscription : {};
+  const totalSub = finiteOrNull(sub.total, { decimals: 3 });
+  const gmp = finiteOrNull(item.gmp, { decimals: 2 });
+  const listingPrice = finiteOrNull(item.listingPrice, { positiveOnly: true, decimals: 2 });
+  const currentPrice = finiteOrNull(item.currentPrice, { positiveOnly: true, decimals: 2 });
+
+  return {
+    id,
+    name,
+    symbol: typeof item.symbol === 'string' ? item.symbol.trim().slice(0, 24) : '',
+    board,
+    status,
+    openDate,
+    closeDate,
+    allotmentDate: '',
+    listingDate,
+    lowerPrice,
+    upperPrice,
+    lotSize,
+    ...(minLots > 1 ? { minLots } : {}),
+    issueSizeCr,
+    subscription: {
+      qib: finiteOrNull(sub.qib, { decimals: 3 }),
+      nii: finiteOrNull(sub.nii, { decimals: 3 }),
+      bNii: finiteOrNull(sub.bNii, { decimals: 3 }),
+      sNii: finiteOrNull(sub.sNii, { decimals: 3 }),
+      retail: finiteOrNull(sub.retail, { decimals: 3 }),
+      total: totalSub,
+    },
+    gmp,
+    gmpSource: gmp === null ? 'alphave-unavailable' : 'alphave-unofficial',
+    gmpUpdatedAt: gmp === null ? null : normalizeIsoTimestamp(item.gmpAsOf, now),
+    subscriptionUpdatedAt: totalSub === null ? null : normalizeIsoTimestamp(sub.asOf, now),
+    listingPrice,
+    currentPrice,
+    priceUpdatedAt: currentPrice === null ? null : priceUpdatedAt,
+    gmpHistory: [],
+  };
+}
+
+export function parseAlphaveIpoHub(html, now = new Date()) {
+  const raw = String(html || '');
+  const { items, quoteTime } = extractRscIpoPayload(raw);
+  const multiLotMap = extractMultiLotInfoById(raw);
+  const priceUpdatedAt = normalizeIsoTimestamp(quoteTime, now);
+  const todayParts = istDateParts(now);
+  const todayIso = `${todayParts.year}-${todayParts.month}-${todayParts.day}`;
+
+  const active = [];
+  const listed = [];
+  const seen = new Set();
+
+  for (const item of items) {
+    const rawStatus = String(item?.status || '').toLowerCase();
+    if (!['open', 'upcoming', 'closed', 'listed'].includes(rawStatus)) continue;
+    if (rawStatus === 'listed') {
+      const age = daysBetweenIso(item?.listingDate, todayIso);
+      if (age === null || age < 0 || age > MAX_LISTED_DAYS) continue;
+    }
+    const mapped = mapHubIpo(item, multiLotMap, priceUpdatedAt, now);
+    if (!mapped || seen.has(mapped.id)) continue;
+    seen.add(mapped.id);
+    if (rawStatus === 'listed') listed.push(mapped);
+    else active.push(mapped);
+  }
+
+  listed.sort((a, b) => String(b.listingDate || b.closeDate).localeCompare(String(a.listingDate || a.closeDate)));
+  const ipos = [...active, ...listed.slice(0, MAX_LISTED_ITEMS)];
+  if (!ipos.length) throw new Error('Alphave IPO hub contained no usable IPO rows');
+  return { source: 'alphave', ipos };
+}

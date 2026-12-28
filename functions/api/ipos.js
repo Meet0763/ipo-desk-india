@@ -20,6 +20,10 @@ function isValidSnapshot(snapshot) {
     && ['Open', 'Upcoming', 'Closed'].includes(ipo.status)
     && ['Mainboard', 'SME'].includes(ipo.board)
     && (ipo.gmp === null || (typeof ipo.gmp === 'number' && Number.isFinite(ipo.gmp)))
+    && (ipo.listingPrice === undefined || ipo.listingPrice === null
+      || (typeof ipo.listingPrice === 'number' && Number.isFinite(ipo.listingPrice)))
+    && (ipo.currentPrice === undefined || ipo.currentPrice === null
+      || (typeof ipo.currentPrice === 'number' && Number.isFinite(ipo.currentPrice)))
     && Array.isArray(ipo.gmpHistory));
 }
 

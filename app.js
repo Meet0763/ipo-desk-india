@@ -4,6 +4,7 @@ import {
   profitPerLot,
   sparklinePoints,
   computeGmpPct,
+  computeReturnPct,
   deriveDisplayStage,
   countIposByStage,
   filterIpos,
@@ -270,6 +271,13 @@ function enrichIpo(ipo, todayIst) {
   const gmpVal = hasGmp ? safeNum(ipo.gmp, 0) : null;
   const gmpPct = hasGmp ? computeGmpPct(gmpVal, upperPrice, ipo.gmpPct) : null;
   const estList = hasGmp && upperPrice > 0 ? INR_PRECISE.format(upperPrice + gmpVal) : '—';
+  const listingPrice = ipo.listingPrice !== null && ipo.listingPrice !== undefined && Number.isFinite(Number(ipo.listingPrice)) && Number(ipo.listingPrice) > 0
+    ? safeNum(ipo.listingPrice, null) : null;
+  const currentPrice = ipo.currentPrice !== null && ipo.currentPrice !== undefined && Number.isFinite(Number(ipo.currentPrice)) && Number(ipo.currentPrice) > 0
+    ? safeNum(ipo.currentPrice, null) : null;
+  const listingGainPct = computeReturnPct(listingPrice, upperPrice);
+  const currentReturnPct = computeReturnPct(currentPrice, upperPrice);
+  const sinceListingPct = computeReturnPct(currentPrice, listingPrice);
   const totalSub = ipo.subscription?.total === null || ipo.subscription?.total === undefined
     ? null : safeNum(ipo.subscription.total, null);
   const lotProfit = hasGmp ? profitPerLot(gmpVal, lotSize, 1) : null;
@@ -277,6 +285,7 @@ function enrichIpo(ipo, todayIst) {
   const stage = deriveDisplayStage(ipo, todayIst);
   const stageMeta = STAGE_META[stage];
   const sourceTime = formatSourceTime(ipo.gmpUpdatedAt);
+  const priceTime = formatSourceTime(ipo.priceUpdatedAt);
   const obsCount = Array.isArray(ipo.gmpHistory)
     ? ipo.gmpHistory.filter(h => h && Number.isFinite(Number(h.gmp))).length
     : 0;
@@ -291,17 +300,82 @@ function enrichIpo(ipo, todayIst) {
     gmpVal,
     gmpPct,
     estList,
+    listingPrice,
+    currentPrice,
+    listingGainPct,
+    currentReturnPct,
+    sinceListingPct,
     totalSub,
     lotProfit,
     minAppProfit,
     stage,
     stageMeta,
     sourceTime,
+    priceTime,
     obsCount,
   };
 }
 
+function renderListedCard(row) {
+  const { ipo, upperPrice, gmpVal, gmpPct, listingPrice, currentPrice, listingGainPct, currentReturnPct, sinceListingPct, totalSub, stageMeta, priceTime, obsCount } = row;
+  const isSme = ipo.board === 'SME';
+  const badgeVal = currentPrice !== null ? currentPrice : listingPrice;
+  const badgePct = currentReturnPct !== null ? currentReturnPct : listingGainPct;
+  const badgeClass = gmpToneClass(badgePct);
+  const listClass = gmpToneClass(listingGainPct);
+  const curClass = gmpToneClass(currentReturnPct);
+  const gmpClass = gmpToneClass(gmpVal);
+  const sinceClass = gmpToneClass(sinceListingPct);
+  const trendSub = [
+    obsCount > 0 ? `${obsCount} GMP obs` : '',
+    priceTime ? `Quote ${priceTime}` : '',
+  ].filter(Boolean).join(' · ');
+
+  return `
+    <article class="card ${state.selectedId === ipo.id ? 'selected' : ''}" data-ipo-id="${esc(ipo.id)}" tabindex="0" role="button" aria-label="View details for ${esc(ipo.name)}">
+      <div class="card-top">
+        <div class="card-heading">
+          <div class="ipo-title-row">
+            <span class="status-dot ${stageMeta.css}" title="${esc(stageMeta.label)}"></span>
+            <h3 class="ipo-name">${esc(ipo.name)}</h3>
+          </div>
+          <div class="card-sub">
+            <span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span>
+            ${ipo.symbol ? `<span>${esc(ipo.symbol)}</span>` : ''}
+          </div>
+        </div>
+        <div class="gmp-badge ${badgeClass}">
+          ${badgeVal !== null ? esc(INR_PRECISE.format(badgeVal)) : '—'}
+          ${badgePct !== null ? `<small>${esc(formatPct(badgePct))} vs issue</small>` : ''}
+        </div>
+      </div>
+
+      <div class="card-metrics">
+        <div class="kv"><span class="kv-k">Issue Price</span><span class="kv-v">${upperPrice > 0 ? esc(INR.format(upperPrice)) : 'TBA'}</span></div>
+        <div class="kv"><span class="kv-k">Last Apply</span><span class="kv-v">${esc(formatShortDate(ipo.closeDate))}</span></div>
+        <div class="kv"><span class="kv-k">Final GMP</span><span class="kv-v ${gmpClass}">${esc(formatGmpValue(gmpVal))}${gmpPct !== null ? ` <span class="inline-pct">(${esc(formatPct(gmpPct))})</span>` : ''}</span></div>
+        <div class="kv"><span class="kv-k">Total Sub</span><span class="kv-v">${totalSub === null ? '—' : esc(formatSub(totalSub))}</span></div>
+        <div class="kv"><span class="kv-k">Listing Price</span><span class="kv-v ${listClass}">${listingPrice === null ? '—' : esc(INR_PRECISE.format(listingPrice))}${listingGainPct !== null ? ` <span class="inline-pct">(${esc(formatPct(listingGainPct))})</span>` : ''}</span></div>
+        <div class="kv"><span class="kv-k">Current Price</span><span class="kv-v ${curClass}">${currentPrice === null ? '—' : esc(INR_PRECISE.format(currentPrice))}${currentReturnPct !== null ? ` <span class="inline-pct">(${esc(formatPct(currentReturnPct))})</span>` : ''}</span></div>
+      </div>
+
+      <div class="card-dates">
+        <span>Listed: ${esc(formatShortDate(ipo.listingDate))}</span>
+        ${sinceListingPct !== null ? `<span class="${sinceClass}">Since list: ${esc(formatPct(sinceListingPct))}</span>` : ''}
+      </div>
+
+      <div class="card-trend">
+        <div class="trend-meta">
+          <span class="metric-label">${obsCount > 0 ? 'GMP trend' : 'Price snapshot'}</span>
+          ${trendSub ? `<span class="source-time">${esc(trendSub)}</span>` : ''}
+        </div>
+        ${obsCount > 0 ? renderSparklineSvg(ipo.gmpHistory, ipo.name, gmpVal) : '<span class="sparkline-empty">Archived</span>'}
+      </div>
+    </article>`;
+}
+
 function renderCard(row) {
+  if (row.stage === 'Listed') return renderListedCard(row);
   const { ipo, lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, estList, totalSub, minAppProfit, stage, stageMeta, sourceTime, obsCount } = row;
   const gmpClass = gmpToneClass(gmpVal);
   const profitClass = minAppProfit === null ? 'muted-val' : minAppProfit < 0 ? 'neg' : minAppProfit > 0 ? 'pos' : '';
@@ -361,7 +435,63 @@ function renderCard(row) {
     </article>`;
 }
 
-function renderTable(rows) {
+function renderListedTable(rows) {
+  return `
+    <div class="table-card">
+      <div class="table-wrap">
+        <table class="ipo-table">
+          <thead>
+            <tr>
+              <th>IPO</th>
+              <th>Board</th>
+              <th>Issue</th>
+              <th>Last Apply</th>
+              <th>Final GMP</th>
+              <th>Listing Price</th>
+              <th>Current Price</th>
+              <th>Since List</th>
+              <th>Sub</th>
+              <th>Listed On</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(row => {
+              const { ipo, upperPrice, gmpVal, gmpPct, listingPrice, currentPrice, listingGainPct, currentReturnPct, sinceListingPct, totalSub } = row;
+              const isSme = ipo.board === 'SME';
+              return `
+                <tr class="${state.selectedId === ipo.id ? 'selected' : ''}" data-ipo-id="${esc(ipo.id)}" tabindex="0" role="button" aria-label="View details for ${esc(ipo.name)}">
+                  <td>
+                    <span class="table-name">${esc(ipo.name)}</span>
+                    ${ipo.symbol ? `<span class="table-sub">${esc(ipo.symbol)}</span>` : ''}
+                  </td>
+                  <td><span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span></td>
+                  <td>${upperPrice > 0 ? esc(INR.format(upperPrice)) : '—'}</td>
+                  <td>${esc(formatShortDate(ipo.closeDate))}</td>
+                  <td class="${gmpToneClass(gmpVal)}">
+                    <strong>${esc(formatGmpValue(gmpVal))}</strong>
+                    ${gmpPct !== null ? `<span class="table-sub">${esc(formatPct(gmpPct))}</span>` : ''}
+                  </td>
+                  <td class="${gmpToneClass(listingGainPct)}">
+                    <strong>${listingPrice === null ? '—' : esc(INR_PRECISE.format(listingPrice))}</strong>
+                    ${listingGainPct !== null ? `<span class="table-sub">${esc(formatPct(listingGainPct))} vs issue</span>` : ''}
+                  </td>
+                  <td class="${gmpToneClass(currentReturnPct)}">
+                    <strong>${currentPrice === null ? '—' : esc(INR_PRECISE.format(currentPrice))}</strong>
+                    ${currentReturnPct !== null ? `<span class="table-sub">${esc(formatPct(currentReturnPct))} vs issue</span>` : ''}
+                  </td>
+                  <td class="${gmpToneClass(sinceListingPct)}">${sinceListingPct === null ? '—' : esc(formatPct(sinceListingPct))}</td>
+                  <td>${totalSub === null ? '—' : esc(formatSub(totalSub))}</td>
+                  <td>${esc(formatShortDate(ipo.listingDate))}</td>
+                </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderTable(rows, stage) {
+  if (stage === 'Listed') return renderListedTable(rows);
   return `
     <div class="table-card">
       <div class="table-wrap">
@@ -478,8 +608,18 @@ function renderDashboard() {
   container.innerHTML = groups.map(group => {
     const enriched = group.items.map(ipo => enrichIpo(ipo, todayIst));
     const countLabel = `${enriched.length} IPO${enriched.length === 1 ? '' : 's'}`;
+    let statsHtml = '';
+    if (group.stage === 'Listed') {
+      const withGain = enriched.filter(r => r.listingGainPct !== null);
+      if (withGain.length) {
+        const avgGain = withGain.reduce((sum, r) => sum + r.listingGainPct, 0) / withGain.length;
+        const positiveCount = withGain.filter(r => r.listingGainPct > 0).length;
+        const avgClass = avgGain > 0 ? 'pos' : avgGain < 0 ? 'neg' : '';
+        statsHtml = `<span class="stage-stats">Avg listing: <strong class="${avgClass}">${esc(formatPct(avgGain))}</strong> · ${positiveCount}/${withGain.length} positive</span>`;
+      }
+    }
     const body = state.view === 'table'
-      ? renderTable(enriched)
+      ? renderTable(enriched, group.stage)
       : `<div class="grid">${enriched.map(renderCard).join('')}</div>`;
     return `
       <section class="stage-section stage-${group.css}" aria-label="${esc(group.label)}">
@@ -488,6 +628,7 @@ function renderDashboard() {
             <h2>${esc(group.label)}</h2>
             <span class="stage-count">${esc(countLabel)}</span>
           </div>
+          ${statsHtml}
         </div>
         ${body}
       </section>`;
@@ -496,7 +637,7 @@ function renderDashboard() {
 
 function renderDetailContent(ipo) {
   const todayIst = getIstDate();
-  const { lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, estList, totalSub, lotProfit, minAppProfit, stageMeta, sourceTime } = enrichIpo(ipo, todayIst);
+  const { lowerPrice, upperPrice, lotSize, minLots, issueSizeCr, gmpVal, gmpPct, estList, listingPrice, currentPrice, listingGainPct, currentReturnPct, totalSub, lotProfit, minAppProfit, stage, stageMeta, sourceTime, priceTime } = enrichIpo(ipo, todayIst);
   const sub = ipo.subscription || {};
 
   const qib = sub.qib === null || sub.qib === undefined ? null : safeNum(sub.qib, null);
@@ -510,8 +651,8 @@ function renderDetailContent(ipo) {
   const subRows = [
     ['QIB (Institutions)', qib],
     ['NII Total (HNI)', nii],
-    ['  ↳ Big HNI (bNII > ₹10L)', bNii],
-    ['  ↳ Small HNI (sNII ₹2L–₹10L)', sNii],
+    ...(bNii !== null ? [['  ↳ Big HNI (bNII > ₹10L)', bNii]] : []),
+    ...(sNii !== null ? [['  ↳ Small HNI (sNII ₹2L–₹10L)', sNii]] : []),
     ['Retail (RII)', retail],
     ['Overall Total', totalSub],
   ];
@@ -523,22 +664,28 @@ function renderDetailContent(ipo) {
   const metaBits = [
     ipo.symbol ? `Symbol: ${ipo.symbol}` : '',
     sourceTime ? `GMP updated ${sourceTime}` : '',
+    priceTime && currentPrice !== null ? `Quote ${priceTime}` : '',
   ].filter(Boolean);
 
-  detailPanel.innerHTML = `
-    <div class="detail-header">
-      <div>
-        <h2 id="detailTitle">
-          ${esc(ipo.name)}
-          <span class="tag ${stageMeta.css}">${esc(stageMeta.shortLabel)}</span>
-          <span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span>
-        </h2>
-        ${metaBits.length ? `<p class="hint">${esc(metaBits.join(' · '))}</p>` : ''}
+  const statTiles = stage === 'Listed' || listingPrice !== null || currentPrice !== null
+    ? `
+      <div class="detail-stat">
+        <div class="metric-label">Final GMP</div>
+        <div class="metric-val ${gmpClass}">${esc(formatGmpValue(gmpVal))}${gmpPct !== null ? ` (${esc(formatPct(gmpPct))})` : ''}</div>
       </div>
-      <button type="button" class="close-btn" id="closeDetailBtn" aria-label="Close detail dialog">×</button>
-    </div>
-
-    <div class="detail-stats">
+      <div class="detail-stat">
+        <div class="metric-label">Listing Price</div>
+        <div class="metric-val ${gmpToneClass(listingGainPct)}">${listingPrice === null ? '—' : esc(INR_PRECISE.format(listingPrice))}${listingGainPct !== null ? ` (${esc(formatPct(listingGainPct))})` : ''}</div>
+      </div>
+      <div class="detail-stat">
+        <div class="metric-label">Current Price</div>
+        <div class="metric-val ${gmpToneClass(currentReturnPct)}">${currentPrice === null ? '—' : esc(INR_PRECISE.format(currentPrice))}${currentReturnPct !== null ? ` (${esc(formatPct(currentReturnPct))})` : ''}</div>
+      </div>
+      <div class="detail-stat">
+        <div class="metric-label">Total Subscription</div>
+        <div class="metric-val">${totalSub === null ? '—' : esc(formatSub(totalSub))}</div>
+      </div>`
+    : `
       <div class="detail-stat">
         <div class="metric-label">GMP (Unofficial)</div>
         <div class="metric-val ${gmpClass}">${esc(formatGmpValue(gmpVal))}${gmpPct !== null ? ` (${esc(formatPct(gmpPct))})` : ''}</div>
@@ -554,8 +701,22 @@ function renderDetailContent(ipo) {
       <div class="detail-stat">
         <div class="metric-label">Total Subscription</div>
         <div class="metric-val">${totalSub === null ? '—' : esc(formatSub(totalSub))}</div>
+      </div>`;
+
+  detailPanel.innerHTML = `
+    <div class="detail-header">
+      <div>
+        <h2 id="detailTitle">
+          ${esc(ipo.name)}
+          <span class="tag ${stageMeta.css}">${esc(stageMeta.shortLabel)}</span>
+          <span class="tag ${isSme ? 'sme' : 'board'}">${esc(ipo.board)}</span>
+        </h2>
+        ${metaBits.length ? `<p class="hint">${esc(metaBits.join(' · '))}</p>` : ''}
       </div>
+      <button type="button" class="close-btn" id="closeDetailBtn" aria-label="Close detail dialog">×</button>
     </div>
+
+    <div class="detail-stats">${statTiles}</div>
 
     <div class="detail-dates">
       <span>Price Band: <strong>${esc(formatPriceBand(lowerPrice, upperPrice))}</strong></span>

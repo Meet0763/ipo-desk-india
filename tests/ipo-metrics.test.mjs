@@ -4,6 +4,7 @@ import {
   profitPerLot,
   sparklinePoints,
   computeGmpPct,
+  computeReturnPct,
   formatShortDate,
   deriveDisplayStage,
   countIposByStage,
@@ -60,4 +61,16 @@ test('counts, filters by SME/search/stage, and groups IPOs in stage order', () =
   const groups = groupIposByStage(ipos, { todayIst: today, sortBy: 'gmpPct' });
   assert.deepEqual(groups.map(g => g.stage), ['Open', 'Pending']);
   assert.deepEqual(groups[0].items.map(i => i.id), ['b', 'a']);
+});
+
+test('computes listing/current return percentages and sorts listed IPOs by return', () => {
+  assert.equal(computeReturnPct(805.4, 539), 49.42);
+  assert.equal(computeReturnPct(109.5, 120), -8.75);
+  assert.equal(computeReturnPct(null, 100), null);
+  const listed = [
+    { id: 'low', board: 'Mainboard', status: 'Closed', openDate: '2026-12-16', closeDate: '2026-12-18', listingDate: '2026-12-23', upperPrice: 100, listingPrice: 102, currentPrice: 95 },
+    { id: 'high', board: 'Mainboard', status: 'Closed', openDate: '2026-12-17', closeDate: '2026-12-21', listingDate: '2026-12-24', upperPrice: 100, listingPrice: 150, currentPrice: 160 },
+  ];
+  assert.deepEqual(groupIposByStage(listed, { todayIst: '2026-12-28', sortBy: 'listingGain' })[0].items.map(i => i.id), ['high', 'low']);
+  assert.deepEqual(groupIposByStage(listed, { todayIst: '2026-12-28', sortBy: 'currentReturn' })[0].items.map(i => i.id), ['high', 'low']);
 });

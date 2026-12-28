@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAlphaveIpoListing } from '../worker/alphave-parser.mjs';
+import { parseAlphaveIpoHub, parseAlphaveIpoListing } from '../worker/alphave-parser.mjs';
 
 const NOW = new Date('2026-12-28T07:45:00.000Z');
 
@@ -93,4 +93,90 @@ test('divides multi-lot SME minimum share totals into single-lot size and minLot
   assert.equal(ipo.board, 'SME');
   assert.equal(ipo.lotSize, 1600);
   assert.equal(ipo.minLots, 2);
+});
+
+test('parses active and past-30-day listed IPOs with listing price, current price, close date, and category splits', () => {
+  const payload = JSON.stringify([
+    '$',
+    '$L3b',
+    null,
+    {
+      initial: [
+        {
+          slug: 'conceptia-technologies',
+          name: 'Conceptia Technologies Limited',
+          symbol: 'CONCEPTIA',
+          type: 'sme',
+          status: 'open',
+          openDate: '2026-12-28',
+          closeDate: '2026-12-30',
+          listingDate: '2027-01-04',
+          priceLow: 77,
+          priceHigh: 81,
+          lotSize: 3200,
+          issueSizeCr: 21.07,
+          gmp: 47.5,
+          gmpAsOf: '2026-12-28T07:00:00Z',
+          subscription: { qib: 0.01, nii: 32.16, retail: 41.55, total: 28.03, asOf: '2026-12-28T07:10:00Z' },
+        },
+        {
+          slug: 'anjali-labtech',
+          name: 'Anjali Labtech Limited',
+          symbol: 'ANJALILAB',
+          type: 'mainboard',
+          status: 'listed',
+          openDate: '2026-12-18',
+          closeDate: '2026-12-22',
+          listingDate: '2026-12-28',
+          priceLow: 512,
+          priceHigh: 539,
+          lotSize: 27,
+          issueSizeCr: 1100,
+          gmp: 258,
+          gmpAsOf: '2026-12-28T04:10:00Z',
+          subscription: { qib: 226.58, nii: 121.03, retail: 25.2, total: 103.27, asOf: '2026-12-22T18:07:00Z' },
+          listingPrice: 805.4,
+          currentPrice: 830,
+        },
+        {
+          slug: 'older-than-30-days',
+          name: 'Old Corp Limited',
+          symbol: 'OLD',
+          type: 'mainboard',
+          status: 'listed',
+          openDate: '2026-11-10',
+          closeDate: '2026-11-12',
+          listingDate: '2026-11-17',
+          priceLow: 100,
+          priceHigh: 100,
+          lotSize: 100,
+          issueSizeCr: 200,
+          gmp: 5,
+          listingPrice: 105,
+          currentPrice: 110,
+        },
+        {
+          slug: 'filed-only',
+          name: 'Filed Corp',
+          symbol: '',
+          type: 'mainboard',
+          status: 'filed',
+        },
+      ],
+      quotes: { at: '2026-12-28T07:20:00', open: true, rows: {} },
+    },
+  ]);
+  const escapedPayload = JSON.stringify(payload);
+  const hubHtml = `<!doctype html><table><tr><td><a href="/ipo/conceptia-technologies">Conceptia</a><span>3200 sh · 2 lots</span></td></tr></table><script>self.__next_f.push([1,${escapedPayload}])</script>`;
+  const result = parseAlphaveIpoHub(hubHtml, NOW);
+  assert.deepEqual(result.ipos.map(i => i.id), ['conceptia-technologies', 'anjali-labtech']);
+  assert.equal(result.ipos[0].lotSize, 1600);
+  assert.equal(result.ipos[0].minLots, 2);
+  assert.equal(result.ipos[0].subscription.qib, 0.01);
+  assert.equal(result.ipos[1].status, 'Closed');
+  assert.equal(result.ipos[1].closeDate, '2026-12-22');
+  assert.equal(result.ipos[1].gmp, 258);
+  assert.equal(result.ipos[1].listingPrice, 805.4);
+  assert.equal(result.ipos[1].currentPrice, 830);
+  assert.equal(result.ipos[1].priceUpdatedAt, '2026-12-28T07:20:00.000Z');
 });
